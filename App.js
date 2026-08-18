@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system';
+import Constants from 'expo-constants';
 import {
   Calendar,
   DollarSign,
@@ -46,17 +47,21 @@ import {
 } from 'lucide-react-native';
 
 const getApiUrl = () => {
-  if (typeof window !== 'undefined' && window.location && window.location.hostname === 'localhost') {
-    return 'http://localhost:5001/api';
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    const hostUri = Constants.expoConfig?.hostUri;
+    const localIp = hostUri ? hostUri.split(':')[0] : 'localhost';
+    return `http://${localIp}:5001/api`;
   }
-  return 'https://trustlend-api.onrender.com/api';
+  return 'https://trustlend-weekly.onrender.com/api';
 };
 
 const getWsUrl = () => {
-  if (typeof window !== 'undefined' && window.location && window.location.hostname === 'localhost') {
-    return 'ws://localhost:5001';
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    const hostUri = Constants.expoConfig?.hostUri;
+    const localIp = hostUri ? hostUri.split(':')[0] : 'localhost';
+    return `ws://${localIp}:5001`;
   }
-  return 'wss://trustlend-api.onrender.com';
+  return 'wss://trustlend-weekly.onrender.com';
 };
 
 const API_URL = getApiUrl();
@@ -115,6 +120,18 @@ export default function App() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+
+  // Collector Management States
+  const [collectorSearch, setCollectorSearch] = useState('');
+  const [selectedCollectorId, setSelectedCollectorId] = useState(null);
+  const [collForm, setCollForm] = useState({
+    name: '',
+    phone: '',
+    username: '',
+    password: '',
+    confirmPassword: '',
+    status: 'Active'
+  });
 
   // Report States
   const [reportType, setReportType] = useState('collections'); // 'collections' or 'amount_given'
@@ -239,7 +256,15 @@ export default function App() {
     ws.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data);
-        if (payload.type === 'NEW_COLLECTION' || payload.type === 'CUSTOMER_UPDATED' || payload.type === 'CUSTOMER_DELETED' || payload.type === 'COLLECTION_UPDATED' || payload.type === 'COLLECTION_DELETED') {
+        if (
+          payload.type === 'NEW_COLLECTION' || 
+          payload.type === 'CUSTOMER_UPDATED' || 
+          payload.type === 'CUSTOMER_DELETED' || 
+          payload.type === 'COLLECTION_UPDATED' || 
+          payload.type === 'COLLECTION_DELETED' ||
+          payload.type === 'COLLECTOR_UPDATED' ||
+          payload.type === 'COLLECTOR_DELETED'
+        ) {
           fetchBackendData();
         }
       } catch (e) {
@@ -473,6 +498,132 @@ export default function App() {
     );
   };
 
+  // Collectors Management Handlers
+  const handleSaveCollector = async () => {
+    const { name, phone, username, password, confirmPassword } = collForm;
+    if (!name.trim() || !phone.trim() || !username.trim() || !password.trim()) {
+      triggerToast('All fields are mandatory.', 'error');
+      return;
+    }
+    if (password !== confirmPassword) {
+      triggerToast('Passwords do not match.', 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await apiFetch(`${API_URL}/collectors`, {
+        method: 'POST',
+        body: JSON.stringify({ name, phone, username, password })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        triggerToast(`Added Collector profile for ${name}`, 'success');
+        setCollForm({
+          name: '',
+          phone: '',
+          username: '',
+          password: '',
+          confirmPassword: '',
+          status: 'Active'
+        });
+        setCurrentScreen('dashboard');
+        fetchBackendData();
+      } else {
+        triggerToast(data.error || 'Failed to create collector.', 'error');
+      }
+    } catch (e) {
+      triggerToast('Server request failed.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSaveCollectorEdit = async () => {
+    const { name, phone, username, password, confirmPassword, status } = collForm;
+    if (!name.trim() || !phone.trim() || !username.trim()) {
+      triggerToast('Name, Phone and Username are mandatory.', 'error');
+      return;
+    }
+    if (password && password !== confirmPassword) {
+      triggerToast('Passwords do not match.', 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await apiFetch(`${API_URL}/collectors/${selectedCollectorId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name, phone, username, password, status })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        triggerToast('Collector profile updated.', 'success');
+        setCollForm({
+          name: '',
+          phone: '',
+          username: '',
+          password: '',
+          confirmPassword: '',
+          status: 'Active'
+        });
+        setSelectedCollectorId(null);
+        setCurrentScreen('dashboard');
+        fetchBackendData();
+      } else {
+        triggerToast(data.error || 'Failed to update collector.', 'error');
+      }
+    } catch (e) {
+      triggerToast('Server request failed.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDeleteCollector = (id) => {
+    Alert.alert(
+      'Delete Collector',
+      'Are you sure you want to delete this cash collector?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setIsLoading(true);
+            try {
+              const res = await apiFetch(`${API_URL}/collectors/${id}`, { method: 'DELETE' });
+              const data = await res.json();
+              if (res.ok) {
+                triggerToast('Collector deleted successfully.', 'success');
+                fetchBackendData();
+              } else {
+                triggerToast(data.error || 'Failed to delete collector.', 'error');
+              }
+            } catch (e) {
+              triggerToast('Server request failed.', 'error');
+            } finally {
+              setIsLoading(false);
+            }
+          }
+        }
+      ]
+    );
+  };
+
+  const openEditCollector = (coll) => {
+    setSelectedCollectorId(coll.id);
+    setCollForm({
+      name: coll.name,
+      phone: coll.phone,
+      username: coll.username,
+      password: '',
+      confirmPassword: '',
+      status: coll.status || 'Active'
+    });
+    setCurrentScreen('edit_collector');
+  };
+
   // Helper customer search for collection entry
   const handleCollectionSearchChange = (text) => {
     setColSearchQuery(text);
@@ -517,6 +668,11 @@ export default function App() {
   const overallTotalIssuedAmount = allWeeklyCustomersList.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
   const overallTotalOutstandingPending = allWeeklyCustomersList.reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
   const overallTodaysCollectedTotal = collections.filter(c => c.collectionDate === todayStr).reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+
+  const filteredCollectors = users.filter(u =>
+    (u.name || '').toLowerCase().includes(collectorSearch.toLowerCase()) ||
+    (u.phone || '').includes(collectorSearch)
+  );
 
   // Currently selected customer details
   const selectedCustomer = (dayCustomers[selectedDay] || []).find(c => c.id === selectedCustomerId);
@@ -690,59 +846,41 @@ export default function App() {
                   <Text style={styles.dayBannerTitle}>{selectedDay.charAt(0).toUpperCase() + selectedDay.slice(1)} Collections</Text>
                 </View>
 
-                {/* Day Metrics Grid */}
-                <View style={styles.statsGrid}>
-                  <View style={styles.statCard}>
-                    <Text style={styles.statTitle}>Today's Collected</Text>
-                    <Text style={[styles.statValue, { color: '#10b981' }]}>{formatCurrency(dayTodaysCollectedTotal)}</Text>
+                {/* Day Action Buttons (Now at top) */}
+                {currentScreen === 'dashboard' && (
+                  <View style={styles.buttonColumn}>
+                    <TouchableOpacity
+                      style={[styles.actionCardButtonFull, { backgroundColor: getDayColor(selectedDay) }]}
+                      onPress={() => {
+                        setColSelectedCustomer(null);
+                        setColSearchQuery('');
+                        setColPaidAmount('');
+                        setColDate(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+                        setCurrentScreen('add_collection');
+                      }}
+                    >
+                      <Coins size={18} color="#fff" />
+                      <Text style={styles.actionBtnText}>Record Collection Payment</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.actionCardButtonFull, { backgroundColor: '#3b82f6' }]}
+                      onPress={() => {
+                        setCustForm({
+                          name: '',
+                          loanAmount: '',
+                          loanDate: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+                        });
+                        setCurrentScreen('add_customer');
+                      }}
+                    >
+                      <Plus size={18} color="#fff" />
+                      <Text style={styles.actionBtnText}>Add New Customer ({selectedDay.toUpperCase()})</Text>
+                    </TouchableOpacity>
                   </View>
+                )}
 
-                  <View style={styles.statCard}>
-                    <Text style={styles.statTitle}>Today's Amount Given</Text>
-                    <Text style={[styles.statValue, { color: '#818cf8' }]}>{formatCurrency(dayTodaysIssuedLoanTotal)}</Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.statCard}
-                    onPress={() => setCustomerSearch('')}
-                  >
-                    <Text style={styles.statTitle}>Unpaid Today</Text>
-                    <Text style={[styles.statValue, { color: '#ef4444' }]}>{dayUnpaidTodayCustomers.length}</Text>
-                  </TouchableOpacity>
-
-                  {/* Owner Only Live Balance Metric */}
-                  {session.role === 'owner' && (
-                    <View style={styles.statCard}>
-                      <Text style={styles.statTitle}>Live Loan Balance</Text>
-                      <Text style={[styles.statValue, { color: '#f59e0b' }]}>{formatCurrency(dayTotalRemaining)}</Text>
-                    </View>
-                  )}
-                </View>
-
-                {/* Day Action Buttons */}
-                <View style={styles.buttonColumn}>
-                  <TouchableOpacity
-                    style={[styles.actionCardButtonFull, { backgroundColor: getDayColor(selectedDay) }]}
-                    onPress={() => {
-                      setColSelectedCustomer(null);
-                      setColSearchQuery('');
-                      setCurrentScreen('add_collection');
-                    }}
-                  >
-                    <Coins size={18} color="#fff" />
-                    <Text style={styles.actionBtnText}>Record Collection Payment</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.actionCardButtonFull, { backgroundColor: '#3b82f6' }]}
-                    onPress={() => setCurrentScreen('add_customer')}
-                  >
-                    <Plus size={18} color="#fff" />
-                    <Text style={styles.actionBtnText}>Add New Customer ({selectedDay.toUpperCase()})</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* Add Customer Screen inside Day */}
+                {/* Add Customer Screen inside Day (Now at top) */}
                 {currentScreen === 'add_customer' && (
                   <View style={[styles.sectionCard, { marginTop: 16 }]}>
                     <View style={styles.backTitleRow}>
@@ -801,7 +939,7 @@ export default function App() {
                   </View>
                 )}
 
-                {/* Add Collection Screen inside Day */}
+                {/* Add Collection Screen inside Day (Now at top) */}
                 {currentScreen === 'add_collection' && (
                   <View style={[styles.sectionCard, { marginTop: 16 }]}>
                     <View style={styles.backTitleRow}>
@@ -898,6 +1036,35 @@ export default function App() {
                     </TouchableOpacity>
                   </View>
                 )}
+
+                {/* Day Metrics Grid (Moved below buttons/forms) */}
+                <View style={styles.statsGrid}>
+                  <View style={styles.statCard}>
+                    <Text style={styles.statTitle}>Today's Collected</Text>
+                    <Text style={[styles.statValue, { color: '#10b981' }]}>{formatCurrency(dayTodaysCollectedTotal)}</Text>
+                  </View>
+
+                  <View style={styles.statCard}>
+                    <Text style={styles.statTitle}>Today's Amount Given</Text>
+                    <Text style={[styles.statValue, { color: '#818cf8' }]}>{formatCurrency(dayTodaysIssuedLoanTotal)}</Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.statCard}
+                    onPress={() => setCustomerSearch('')}
+                  >
+                    <Text style={styles.statTitle}>Unpaid Today</Text>
+                    <Text style={[styles.statValue, { color: '#ef4444' }]}>{dayUnpaidTodayCustomers.length}</Text>
+                  </TouchableOpacity>
+
+                  {/* Owner Only Live Balance Metric */}
+                  {session.role === 'owner' && (
+                    <View style={styles.statCard}>
+                      <Text style={styles.statTitle}>Live Loan Balance</Text>
+                      <Text style={[styles.statValue, { color: '#f59e0b' }]}>{formatCurrency(dayTotalRemaining)}</Text>
+                    </View>
+                  )}
+                </View>
 
                 {/* Day Customer List */}
                 {currentScreen === 'dashboard' && (
@@ -1016,6 +1183,247 @@ export default function App() {
             )}
 
             {/* ============================================================== */}
+            {/* --- TAB: COLLECTORS VIEW (OWNER ONLY) --- */}
+            {/* ============================================================== */}
+            {activeTab === 'collectors' && session.role === 'owner' && (
+              <View style={styles.screenPadding}>
+                {currentScreen === 'dashboard' && (
+                  <View>
+                    <View style={styles.sectionHeaderRow}>
+                      <Text style={styles.screenHeading}>Cash Collectors</Text>
+                      <TouchableOpacity
+                        style={styles.fab}
+                        onPress={() => {
+                          setCollForm({
+                            name: '',
+                            phone: '',
+                            username: '',
+                            password: '',
+                            confirmPassword: '',
+                            status: 'Active'
+                          });
+                          setCurrentScreen('add_collector');
+                        }}
+                      >
+                        <Plus size={20} color="#fff" />
+                      </TouchableOpacity>
+                    </View>
+
+                    <View style={[styles.searchRow, { marginBottom: 16 }]}>
+                      <Search size={18} color="#94a3b8" style={styles.searchIconLeft} />
+                      <TextInput
+                        style={[styles.input, { paddingLeft: 40 }]}
+                        placeholder="Search collectors by name..."
+                        placeholderTextColor="#64748b"
+                        value={collectorSearch}
+                        onChangeText={setCollectorSearch}
+                      />
+                    </View>
+
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.cardHeader}>Active Collectors ({filteredCollectors.length})</Text>
+                      {filteredCollectors.length === 0 ? (
+                        <View style={styles.emptyState}>
+                          <Users size={32} color="#64748b" />
+                          <Text style={styles.emptyStateText}>No collectors registered yet.</Text>
+                        </View>
+                      ) : (
+                        filteredCollectors.map(coll => (
+                          <View key={coll.id} style={styles.listItem}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.listItemTitle}>{coll.name}</Text>
+                              <Text style={styles.listItemSub}>
+                                User: {coll.username} • Phone: {coll.phone} • Status: {coll.status}
+                              </Text>
+                            </View>
+
+                            <View style={styles.rowActions}>
+                              <TouchableOpacity
+                                style={styles.listEditBtn}
+                                onPress={() => openEditCollector(coll)}
+                              >
+                                <Edit3 size={14} color="#fff" />
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={styles.listDelBtn}
+                                onPress={() => handleDeleteCollector(coll.id)}
+                              >
+                                <Trash2 size={14} color="#fff" />
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        ))
+                      )}
+                    </View>
+                  </View>
+                )}
+
+                {/* ADD COLLECTOR SCREEN */}
+                {currentScreen === 'add_collector' && (
+                  <View style={styles.sectionCard}>
+                    <View style={styles.backTitleRow}>
+                      <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
+                        <ArrowLeft size={18} color="#a855f7" />
+                      </TouchableOpacity>
+                      <Text style={styles.sectionTitle}>Add Cash Collector</Text>
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Collector Full Name *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="e.g. Arun Prasad"
+                        placeholderTextColor="#64748b"
+                        value={collForm.name}
+                        onChangeText={(text) => setCollForm({ ...collForm, name: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Mobile Number *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="10-digit mobile"
+                        placeholderTextColor="#64748b"
+                        keyboardType="numeric"
+                        maxLength={10}
+                        value={collForm.phone}
+                        onChangeText={(text) => setCollForm({ ...collForm, phone: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>System Username *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Unique login ID"
+                        placeholderTextColor="#64748b"
+                        autoCapitalize="none"
+                        value={collForm.username}
+                        onChangeText={(text) => setCollForm({ ...collForm, username: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>System Password *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Password"
+                        placeholderTextColor="#64748b"
+                        secureTextEntry
+                        value={collForm.password}
+                        onChangeText={(text) => setCollForm({ ...collForm, password: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Confirm Password *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Retype password"
+                        placeholderTextColor="#64748b"
+                        secureTextEntry
+                        value={collForm.confirmPassword}
+                        onChangeText={(text) => setCollForm({ ...collForm, confirmPassword: text })}
+                      />
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.saveBtn}
+                      onPress={handleSaveCollector}
+                    >
+                      <Text style={styles.saveBtnText}>Save Collector</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {/* EDIT COLLECTOR SCREEN */}
+                {currentScreen === 'edit_collector' && (
+                  <View style={styles.sectionCard}>
+                    <View style={styles.backTitleRow}>
+                      <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
+                        <ArrowLeft size={18} color="#a855f7" />
+                      </TouchableOpacity>
+                      <Text style={styles.sectionTitle}>Edit Collector Profile</Text>
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Full Name *</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={collForm.name}
+                        onChangeText={(text) => setCollForm({ ...collForm, name: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Mobile Number *</Text>
+                      <TextInput
+                        style={styles.input}
+                        keyboardType="numeric"
+                        maxLength={10}
+                        value={collForm.phone}
+                        onChangeText={(text) => setCollForm({ ...collForm, phone: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>System Username *</Text>
+                      <TextInput
+                        style={styles.input}
+                        autoCapitalize="none"
+                        value={collForm.username}
+                        onChangeText={(text) => setCollForm({ ...collForm, username: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Status (Active / Inactive)</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Active or Inactive"
+                        placeholderTextColor="#64748b"
+                        value={collForm.status}
+                        onChangeText={(text) => setCollForm({ ...collForm, status: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>New Password (Optional)</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Leave blank to keep current"
+                        placeholderTextColor="#64748b"
+                        secureTextEntry
+                        value={collForm.password}
+                        onChangeText={(text) => setCollForm({ ...collForm, password: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Confirm New Password</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Retype new password"
+                        placeholderTextColor="#64748b"
+                        secureTextEntry
+                        value={collForm.confirmPassword}
+                        onChangeText={(text) => setCollForm({ ...collForm, confirmPassword: text })}
+                      />
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.saveBtn}
+                      onPress={handleSaveCollectorEdit}
+                    >
+                      <Text style={styles.saveBtnText}>Save Changes</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* ============================================================== */}
             {/* --- TAB: REPORTS VIEW --- */}
             {/* ============================================================== */}
             {activeTab === 'reports' && (
@@ -1119,6 +1527,16 @@ export default function App() {
               >
                 <Layers size={20} color={activeTab === 'overall' ? '#a855f7' : '#94a3b8'} />
                 <Text style={[styles.navText, activeTab === 'overall' && styles.navTextActive]}>Overall</Text>
+              </TouchableOpacity>
+            )}
+
+            {session.role === 'owner' && (
+              <TouchableOpacity
+                style={[styles.navItem, activeTab === 'collectors' && styles.navItemActive]}
+                onPress={() => { setActiveTab('collectors'); setCurrentScreen('dashboard'); }}
+              >
+                <UserCheck size={20} color={activeTab === 'collectors' ? '#a855f7' : '#94a3b8'} />
+                <Text style={[styles.navText, activeTab === 'collectors' && styles.navTextActive]}>Collectors</Text>
               </TouchableOpacity>
             )}
 
@@ -1692,5 +2110,35 @@ const styles = StyleSheet.create({
     backgroundColor: '#b91c1c',
     padding: 6,
     borderRadius: 6
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16
+  },
+  fab: {
+    backgroundColor: '#a855f7',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 5
+  },
+  rowActions: {
+    flexDirection: 'row',
+    alignItems: 'center'
+  },
+  listEditBtn: {
+    backgroundColor: '#3b82f6',
+    borderRadius: 6,
+    padding: 8,
+    marginRight: 8
+  },
+  listDelBtn: {
+    backgroundColor: '#ef4444',
+    borderRadius: 6,
+    padding: 8
   }
 });

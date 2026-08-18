@@ -563,6 +563,55 @@ app.post('/api/collectors', authenticateToken, requireOwner, async (req, res) =>
   }
 });
 
+// 12a. Update Collector (Owner Only)
+app.put('/api/collectors/:id', authenticateToken, requireOwner, async (req, res) => {
+  const id = Number(req.params.id);
+  const { name, phone, username, password, status } = req.body;
+
+  try {
+    let query = 'UPDATE weekly_users SET name = $1, phone = $2, username = $3, status = $4';
+    const params = [name.trim(), phone.trim(), username.trim(), status || 'Active'];
+
+    if (password) {
+      const hashed = await bcrypt.hash(password, 10);
+      query += ', password = $5';
+      params.push(hashed);
+    }
+
+    query += ` WHERE id = $${params.length + 1} AND role = 'collector' RETURNING id, name, role, username, phone, status`;
+    params.push(id);
+
+    const result = await db.query(query, params);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Collector not found.' });
+    }
+
+    const user = result.rows[0];
+    broadcast({ type: 'COLLECTOR_UPDATED', user });
+    res.json(user);
+  } catch (err) {
+    if (err.message.includes('unique') || err.message.includes('UNIQUE')) {
+      return res.status(400).json({ error: 'Username is already taken.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 12b. Delete Collector (Owner Only)
+app.delete('/api/collectors/:id', authenticateToken, requireOwner, async (req, res) => {
+  const id = Number(req.params.id);
+  try {
+    const result = await db.query("DELETE FROM weekly_users WHERE id = $1 AND role = 'collector' RETURNING id", [id]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Collector not found.' });
+    }
+    broadcast({ type: 'COLLECTOR_DELETED', id });
+    res.json({ success: true, message: 'Collector deleted successfully.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // 13. Update Password
 app.put('/api/users/:id/password', authenticateToken, async (req, res) => {
   const id = Number(req.params.id);
