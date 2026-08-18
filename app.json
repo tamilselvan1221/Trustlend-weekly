@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "TrustLend Weekly",
+    "slug": "trustlend-weekly",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/weekly_logo.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/weekly_logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#2e1065"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "icon": "./assets/weekly_logo.png"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/weekly_logo.png",
+        "backgroundColor": "#2e1065"
+      },
+      "backgroundColor": "#2e1065",
+      "package": "com.tamilselvanm.trustlendweekly"
+    },
+    "web": {
+      "favicon": "./assets/weekly_logo.png",
+      "backgroundColor": "#2e1065"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "bb61051c-a81a-41f3-b342-1dcc2a5a0b65"
+      }
+    }
+  }
+}

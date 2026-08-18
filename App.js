@@ -1,0 +1,1696 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  StyleSheet,
+  Text,
+  View,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  SafeAreaView,
+  Alert,
+  ActivityIndicator,
+  Modal,
+  Image,
+  Dimensions
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
+import * as FileSystem from 'expo-file-system';
+import {
+  Calendar,
+  DollarSign,
+  Users,
+  Plus,
+  ArrowLeft,
+  LogOut,
+  ChevronRight,
+  Search,
+  CheckCircle,
+  AlertCircle,
+  Clock,
+  UserCheck,
+  Coins,
+  ClipboardList,
+  Edit3,
+  Trash2,
+  Lock,
+  User as UserIcon,
+  Layers,
+  FileText,
+  Share2,
+  Check,
+  X,
+  TrendingUp,
+  Award
+} from 'lucide-react-native';
+
+const getApiUrl = () => {
+  if (typeof window !== 'undefined' && window.location && window.location.hostname === 'localhost') {
+    return 'http://localhost:5001/api';
+  }
+  return 'https://trustlend-api.onrender.com/api';
+};
+
+const getWsUrl = () => {
+  if (typeof window !== 'undefined' && window.location && window.location.hostname === 'localhost') {
+    return 'ws://localhost:5001';
+  }
+  return 'wss://trustlend-api.onrender.com';
+};
+
+const API_URL = getApiUrl();
+const WS_URL = getWsUrl();
+
+// Day Configuration with Distinct Colors
+const DAYS_CONFIG = [
+  { key: 'thursday', label: 'Thursday', color: '#10b981', lightColor: 'rgba(16, 185, 129, 0.15)' },
+  { key: 'friday', label: 'Friday', color: '#f59e0b', lightColor: 'rgba(245, 158, 11, 0.15)' },
+  { key: 'saturday', label: 'Saturday', color: '#06b6d4', lightColor: 'rgba(6, 182, 212, 0.15)' },
+  { key: 'sunday', label: 'Sunday', color: '#f43f5e', lightColor: 'rgba(244, 63, 94, 0.15)' },
+  { key: 'monday', label: 'Monday', color: '#a855f7', lightColor: 'rgba(168, 85, 247, 0.15)' },
+  { key: 'tuesday', label: 'Tuesday', color: '#f97316', lightColor: 'rgba(249, 115, 22, 0.15)' }
+];
+
+const getDayColor = (dayKey) => {
+  const cfg = DAYS_CONFIG.find(d => d.key === dayKey?.toLowerCase());
+  return cfg ? cfg.color : '#10b981';
+};
+
+export default function App() {
+  // Session & Auth States
+  const [session, setSession] = useState(null);
+  const [token, setToken] = useState(null);
+  const [usernameInput, setUsernameInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [loginRole, setLoginRole] = useState('owner'); // 'owner' or 'collector'
+
+  // Navigation States
+  const [activeTab, setActiveTab] = useState('home'); // 'home', 'day_detail', 'overall', 'reports', 'profile'
+  const [currentScreen, setCurrentScreen] = useState('dashboard'); // 'dashboard', 'add_customer', 'customer_details', 'add_collection'
+  const [selectedDay, setSelectedDay] = useState('thursday'); // active day selected
+  const [selectedCustomerId, setSelectedCustomerId] = useState(null);
+
+  // Data States
+  const [dayCustomers, setDayCustomers] = useState({}); // { thursday: [], friday: [], ... }
+  const [overallCustomers, setOverallCustomers] = useState([]);
+  const [collections, setCollections] = useState([]);
+  const [users, setUsers] = useState([]);
+
+  // Filter & Search States
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [colSearchQuery, setColSearchQuery] = useState('');
+  const [colSelectedCustomer, setColSelectedCustomer] = useState(null);
+  const [colPaidAmount, setColPaidAmount] = useState('');
+  const [colDate, setColDate] = useState(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+  const [colSuggestions, setColSuggestions] = useState([]);
+  const [showColSuggestions, setShowColSuggestions] = useState(false);
+
+  // Edit Collection Form State (Owner)
+  const [selectedCollectionId, setSelectedCollectionId] = useState(null);
+  const [editColAmount, setEditColAmount] = useState('');
+  const [editColDate, setEditColDate] = useState('');
+
+  // Password Modification States (Profile)
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  // Report States
+  const [reportType, setReportType] = useState('collections'); // 'collections' or 'amount_given'
+  const [reportPeriod, setReportPeriod] = useState('today'); // 'today', 'yesterday', 'weekly', 'custom'
+  const [reportStartDate, setReportStartDate] = useState(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+  const [reportEndDate, setReportEndDate] = useState(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+
+  // Customer Form
+  const [custForm, setCustForm] = useState({
+    name: '',
+    loanAmount: '',
+    loanDate: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  });
+
+  // UI / UX Feedback States
+  const [isLoading, setIsLoading] = useState(false);
+  const [toastMessage, setToastMessage] = useState(null);
+  const [isOnline, setIsOnline] = useState(true);
+
+  const wsRef = useRef(null);
+
+  // Format currency in Indian Rupees
+  const formatCurrency = (amt) => {
+    const num = Number(amt) || 0;
+    return `₹${num.toLocaleString('en-IN')}`;
+  };
+
+  const triggerToast = (msg, type = 'info') => {
+    setToastMessage({ text: msg, type });
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  // API helper with JWT Authorization Header
+  const apiFetch = async (url, options = {}) => {
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {})
+    };
+    return fetch(url, { ...options, headers });
+  };
+
+  // Load session from AsyncStorage on mount
+  useEffect(() => {
+    const loadSession = async () => {
+      try {
+        const storedToken = await AsyncStorage.getItem('weekly_token');
+        const storedUser = await AsyncStorage.getItem('weekly_user');
+        if (storedToken && storedUser) {
+          setToken(storedToken);
+          setSession(JSON.parse(storedUser));
+        }
+      } catch (e) {
+        console.error('Failed to load session:', e);
+      }
+    };
+    loadSession();
+  }, []);
+
+  // Fetch Core Data on session login
+  useEffect(() => {
+    if (session && token) {
+      fetchBackendData();
+      connectWebSocket();
+    } else {
+      if (wsRef.current) wsRef.current.close();
+    }
+    return () => {
+      if (wsRef.current) wsRef.current.close();
+    };
+  }, [session, token]);
+
+  const fetchBackendData = async () => {
+    setIsLoading(true);
+    try {
+      // Fetch day-specific customers for all 6 days
+      const customerMap = {};
+      for (const day of DAYS_CONFIG) {
+        const res = await apiFetch(`${API_URL}/customers/${day.key}`);
+        if (res.ok) {
+          const data = await res.json();
+          customerMap[day.key] = Array.isArray(data) ? data : [];
+        }
+      }
+      setDayCustomers(customerMap);
+
+      // Fetch overall customers for Owner
+      if (session.role === 'owner') {
+        const overallRes = await apiFetch(`${API_URL}/customers/all/overall`);
+        if (overallRes.ok) {
+          const overallData = await overallRes.json();
+          setOverallCustomers(Array.isArray(overallData) ? overallData : []);
+        }
+
+        const usersRes = await apiFetch(`${API_URL}/collectors`);
+        if (usersRes.ok) {
+          const usersData = await usersRes.json();
+          setUsers(Array.isArray(usersData) ? usersData : []);
+        }
+      }
+
+      // Fetch collections
+      const colRes = await apiFetch(`${API_URL}/collections`);
+      if (colRes.ok) {
+        const colData = await colRes.json();
+        setCollections(Array.isArray(colData) ? colData : []);
+      }
+    } catch (err) {
+      console.error('Error fetching backend data:', err);
+      triggerToast('Could not sync with SQL database backend.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // WebSockets Real-time Handler
+  const connectWebSocket = () => {
+    if (wsRef.current) wsRef.current.close();
+    const ws = new WebSocket(WS_URL);
+    wsRef.current = ws;
+
+    ws.onmessage = (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        if (payload.type === 'NEW_COLLECTION' || payload.type === 'CUSTOMER_UPDATED' || payload.type === 'CUSTOMER_DELETED' || payload.type === 'COLLECTION_UPDATED' || payload.type === 'COLLECTION_DELETED') {
+          fetchBackendData();
+        }
+      } catch (e) {
+        console.error('WebSocket Error:', e);
+      }
+    };
+  };
+
+  // Login Submit
+  const handleLogin = async () => {
+    if (!usernameInput.trim() || !passwordInput.trim()) {
+      triggerToast('Username and Password are required.', 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: usernameInput.trim(),
+          password: passwordInput.trim(),
+          role: loginRole
+        })
+      });
+      const data = await res.json();
+
+      if (res.ok) {
+        setToken(data.token);
+        setSession(data.user);
+        await AsyncStorage.setItem('weekly_token', data.token);
+        await AsyncStorage.setItem('weekly_user', JSON.stringify(data.user));
+        triggerToast(`Welcome back, ${data.user.name}!`, 'success');
+      } else {
+        triggerToast(data.error || 'Invalid credentials.', 'error');
+      }
+    } catch (e) {
+      triggerToast('Failed to connect to authentication server.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Logout
+  const handleLogout = async () => {
+    setSession(null);
+    setToken(null);
+    await AsyncStorage.multiRemove(['weekly_token', 'weekly_user']);
+  };
+
+  // Save Customer (Add / Reactivate for Day)
+  const handleSaveCustomer = async (forceReactivate = false) => {
+    const { name, loanAmount, loanDate } = custForm;
+    if (!name.trim() || !loanAmount) {
+      triggerToast('Customer Name and Amount Given are required.', 'error');
+      return;
+    }
+
+    const amt = Number(loanAmount);
+    if (isNaN(amt) || amt <= 0) {
+      triggerToast('Amount Given must be a positive number.', 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const payload = {
+        name: name.trim(),
+        loanAmount: amt,
+        loanDate,
+        forceReactivate
+      };
+
+      const res = await apiFetch(`${API_URL}/customers/${selectedDay}`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+
+      if (res.status === 409 || data.code === 'CLOSED_EXISTS') {
+        setIsLoading(false);
+        Alert.alert(
+          'Customer Already Exists',
+          'This customer has previously completed their loan for this day.\nDo you want to activate this customer with a new loan amount?',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Activate Customer',
+              onPress: () => handleSaveCustomer(true)
+            }
+          ]
+        );
+        return;
+      }
+
+      if (res.ok) {
+        triggerToast(`Saved record for ${name} under ${selectedDay.toUpperCase()}`, 'success');
+        setCustForm({
+          name: '',
+          loanAmount: '',
+          loanDate: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+        });
+        setCurrentScreen('dashboard');
+        fetchBackendData();
+      } else {
+        triggerToast(data.error || 'Failed to save record.', 'error');
+      }
+    } catch (e) {
+      triggerToast('API server request failed.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Save Collection Entry
+  const handleSaveCollection = async () => {
+    if (!colSelectedCustomer || !colPaidAmount) {
+      triggerToast('Please select a customer and enter paid amount.', 'error');
+      return;
+    }
+
+    const amt = Number(colPaidAmount);
+    if (isNaN(amt) || amt <= 0) {
+      triggerToast('Paid Amount must be positive.', 'error');
+      return;
+    }
+
+    if (amt > colSelectedCustomer.remainingAmount) {
+      triggerToast(`Paid amount cannot exceed Remaining Balance (${formatCurrency(colSelectedCustomer.remainingAmount)})`, 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await apiFetch(`${API_URL}/collections`, {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId: colSelectedCustomer.id,
+          collectedAmount: amt,
+          collectedBy: session.name,
+          collectionDate: colDate,
+          dayName: selectedDay
+        })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        triggerToast(`Payment of ${formatCurrency(amt)} saved!`, 'success');
+        setColSelectedCustomer(null);
+        setColSearchQuery('');
+        setColPaidAmount('');
+        setColDate(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+        setCurrentScreen('dashboard');
+        fetchBackendData();
+      } else {
+        triggerToast(data.error || 'Failed to save payment.', 'error');
+      }
+    } catch (e) {
+      triggerToast('Network request failed.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Delete Customer (Owner Only)
+  const handleDeleteCustomer = (dayKey, custId) => {
+    Alert.alert(
+      'Delete Customer Record',
+      'Are you sure you want to permanently delete this customer record?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setIsLoading(true);
+            try {
+              const res = await apiFetch(`${API_URL}/customers/${dayKey}/${custId}`, {
+                method: 'DELETE'
+              });
+              if (res.ok) {
+                triggerToast('Customer record deleted.', 'success');
+                setCurrentScreen('dashboard');
+                fetchBackendData();
+              } else {
+                const data = await res.json();
+                triggerToast(data.error || 'Failed to delete record.', 'error');
+              }
+            } catch (e) {
+              triggerToast('API connection error.', 'error');
+            } finally {
+              setIsLoading(false);
+            }
+          }
+        }
+      ]
+    );
+  };
+
+  // Delete Collection (Owner Only)
+  const handleDeleteCollection = (id) => {
+    Alert.alert(
+      'Delete Payment Log',
+      'Are you sure you want to delete this collection entry? This will reverse the customer remaining balance.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setIsLoading(true);
+            try {
+              const res = await apiFetch(`${API_URL}/collections/${id}`, {
+                method: 'DELETE'
+              });
+              if (res.ok) {
+                triggerToast('Collection entry deleted and reversed.', 'success');
+                fetchBackendData();
+              } else {
+                const data = await res.json();
+                triggerToast(data.error || 'Failed to delete entry.', 'error');
+              }
+            } catch (e) {
+              triggerToast('API connection error.', 'error');
+            } finally {
+              setIsLoading(false);
+            }
+          }
+        }
+      ]
+    );
+  };
+
+  // Helper customer search for collection entry
+  const handleCollectionSearchChange = (text) => {
+    setColSearchQuery(text);
+    if (!text.trim()) {
+      setColSuggestions([]);
+      setShowColSuggestions(false);
+      return;
+    }
+    const currentList = dayCustomers[selectedDay] || [];
+    const filtered = currentList.filter(
+      c => c.status === 'Active' && c.name.toLowerCase().includes(text.toLowerCase())
+    );
+    setColSuggestions(filtered);
+    setShowColSuggestions(true);
+  };
+
+  // Helper date logic
+  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const yDate = new Date();
+  yDate.setDate(yDate.getDate() - 1);
+  const yesterdayStr = yDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+  // Calculate day-specific customer stats
+  const activeDayCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'Active');
+  const closedDayCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'Closed');
+
+  const dayTotalRemaining = (dayCustomers[selectedDay] || []).reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
+  const dayTodaysCollections = collections.filter(c => c.dayName === selectedDay && c.collectionDate === todayStr);
+  const dayTodaysCollectedTotal = dayTodaysCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+
+  const dayTodaysIssuedLoans = (dayCustomers[selectedDay] || []).filter(c => (c.loanDate || c.loandate) === todayStr);
+  const dayTodaysIssuedLoanTotal = dayTodaysIssuedLoans.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
+
+  const dayPaidCustomerIds = new Set(dayTodaysCollections.map(c => c.customerId));
+  const dayUnpaidTodayCustomers = activeDayCustomers.filter(c => !dayPaidCustomerIds.has(c.id));
+
+  // Overall Owner calculations across all 6 days
+  const allWeeklyCustomersList = Object.keys(dayCustomers).flatMap(dayKey =>
+    (dayCustomers[dayKey] || []).map(c => ({ ...c, dayName: dayKey }))
+  );
+
+  const overallTotalIssuedAmount = allWeeklyCustomersList.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
+  const overallTotalOutstandingPending = allWeeklyCustomersList.reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
+  const overallTodaysCollectedTotal = collections.filter(c => c.collectionDate === todayStr).reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+
+  // Currently selected customer details
+  const selectedCustomer = (dayCustomers[selectedDay] || []).find(c => c.id === selectedCustomerId);
+
+  return (
+    <SafeAreaView style={styles.container}>
+      {/* Toast Notification Popup */}
+      {toastMessage && (
+        <View style={[styles.toast, toastMessage.type === 'error' ? styles.toastError : styles.toastSuccess]}>
+          <Text style={styles.toastText}>{toastMessage.text}</Text>
+        </View>
+      )}
+
+      {/* Loading Overlay */}
+      {isLoading && (
+        <View style={styles.loadingOverlay}>
+          <ActivityIndicator size="large" color="#10b981" />
+        </View>
+      )}
+
+      {/* --- LOGIN SCREEN --- */}
+      {!session ? (
+        <View style={styles.loginContainer}>
+          <View style={styles.loginCard}>
+            <View style={styles.logoContainer}>
+              <Image source={require('./assets/weekly_logo.png')} style={styles.appLogo} />
+              <Text style={styles.appNameText}>TrustLend Weekly</Text>
+              <Text style={styles.appSubtitleText}>Weekly Money Lending & Collection System</Text>
+            </View>
+
+            {/* Role Toggle Buttons */}
+            <View style={styles.roleToggleContainer}>
+              <TouchableOpacity
+                style={[styles.roleBtn, loginRole === 'owner' && styles.roleBtnActive]}
+                onPress={() => setLoginRole('owner')}
+              >
+                <Text style={[styles.roleBtnText, loginRole === 'owner' && styles.roleBtnTextActive]}>Owner Login</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.roleBtn, loginRole === 'collector' && styles.roleBtnActive]}
+                onPress={() => setLoginRole('collector')}
+              >
+                <Text style={[styles.roleBtnText, loginRole === 'collector' && styles.roleBtnTextActive]}>Collector Login</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.formGroup}>
+              <Text style={styles.label}>Username</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Enter username"
+                placeholderTextColor="#64748b"
+                value={usernameInput}
+                onChangeText={setUsernameInput}
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={styles.formGroup}>
+              <Text style={styles.label}>Password</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Enter password"
+                placeholderTextColor="#64748b"
+                secureTextEntry
+                value={passwordInput}
+                onChangeText={setPasswordInput}
+              />
+            </View>
+
+            <TouchableOpacity style={styles.primaryBtn} onPress={handleLogin}>
+              <Text style={styles.primaryBtnText}>Login Account</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : (
+        /* --- MAIN APP SCREEN --- */
+        <View style={styles.appWrapper}>
+          {/* TOP APP BAR HEADER */}
+          <View style={styles.headerBar}>
+            <View style={styles.headerBrandRow}>
+              <Image source={require('./assets/weekly_logo.png')} style={styles.headerLogo} />
+              <View>
+                <Text style={styles.headerTitle}>TrustLend Weekly</Text>
+                <Text style={styles.headerSub}>Logged in as: <Text style={{ color: '#a855f7', fontWeight: 'bold' }}>{session.name} ({session.role.toUpperCase()})</Text></Text>
+              </View>
+            </View>
+
+            <TouchableOpacity style={styles.headerLogoutBtn} onPress={handleLogout}>
+              <LogOut size={16} color="#f8fafc" />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView style={styles.mainScroll} contentContainerStyle={{ paddingBottom: 80 }} keyboardShouldPersistTaps="handled">
+
+            {/* ============================================================== */}
+            {/* --- TAB: HOME DASHBOARD (6 DAYS + OVERALL) --- */}
+            {/* ============================================================== */}
+            {activeTab === 'home' && (
+              <View style={styles.screenPadding}>
+                <Text style={styles.screenHeading}>Weekly Collection Schedule</Text>
+
+                {/* DAYS CARDS GRID */}
+                <View style={styles.daysGrid}>
+                  {DAYS_CONFIG.map((day) => {
+                    const count = (dayCustomers[day.key] || []).filter(c => c.status === 'Active').length;
+                    return (
+                      <TouchableOpacity
+                        key={day.key}
+                        style={[styles.dayCard, { borderColor: day.color }]}
+                        onPress={() => {
+                          setSelectedDay(day.key);
+                          setActiveTab('day_detail');
+                          setCurrentScreen('dashboard');
+                        }}
+                      >
+                        <View style={styles.dayCardHeader}>
+                          <View style={[styles.dayBadge, { backgroundColor: day.color }]}>
+                            <Text style={styles.dayBadgeText}>{day.label.slice(0, 3)}</Text>
+                          </View>
+                          <ChevronRight size={18} color="#94a3b8" />
+                        </View>
+
+                        <Text style={styles.dayCardTitle}>{day.label}</Text>
+                        <Text style={styles.dayCardSub}>{count} Active Customer(s)</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {/* OVERALL CARD (OWNER ONLY) */}
+                {session.role === 'owner' && (
+                  <TouchableOpacity
+                    style={styles.overallCard}
+                    onPress={() => {
+                      setActiveTab('overall');
+                      setCurrentScreen('dashboard');
+                    }}
+                  >
+                    <View style={styles.overallCardRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.overallCardTitle}>Overall Master Ledger</Text>
+                        <Text style={styles.overallCardSub}>View combined metrics & customer records across all 6 days</Text>
+                      </View>
+                      <ChevronRight size={24} color="#f59e0b" />
+                    </View>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+
+            {/* ============================================================== */}
+            {/* --- TAB: DAY DETAIL DASHBOARD (Thursday / Friday / etc.) --- */}
+            {/* ============================================================== */}
+            {activeTab === 'day_detail' && (
+              <View style={styles.screenPadding}>
+                {/* Back to Home Button */}
+                <TouchableOpacity
+                  style={styles.backLinkRow}
+                  onPress={() => { setActiveTab('home'); setCurrentScreen('dashboard'); }}
+                >
+                  <ArrowLeft size={18} color="#a855f7" />
+                  <Text style={styles.backLinkText}>Back to Schedule</Text>
+                </TouchableOpacity>
+
+                <View style={styles.dayBanner}>
+                  <View style={[styles.dayBannerBadge, { backgroundColor: getDayColor(selectedDay) }]}>
+                    <Text style={styles.dayBannerBadgeText}>{selectedDay.toUpperCase()}</Text>
+                  </View>
+                  <Text style={styles.dayBannerTitle}>{selectedDay.charAt(0).toUpperCase() + selectedDay.slice(1)} Collections</Text>
+                </View>
+
+                {/* Day Metrics Grid */}
+                <View style={styles.statsGrid}>
+                  <View style={styles.statCard}>
+                    <Text style={styles.statTitle}>Today's Collected</Text>
+                    <Text style={[styles.statValue, { color: '#10b981' }]}>{formatCurrency(dayTodaysCollectedTotal)}</Text>
+                  </View>
+
+                  <View style={styles.statCard}>
+                    <Text style={styles.statTitle}>Today's Amount Given</Text>
+                    <Text style={[styles.statValue, { color: '#818cf8' }]}>{formatCurrency(dayTodaysIssuedLoanTotal)}</Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.statCard}
+                    onPress={() => setCustomerSearch('')}
+                  >
+                    <Text style={styles.statTitle}>Unpaid Today</Text>
+                    <Text style={[styles.statValue, { color: '#ef4444' }]}>{dayUnpaidTodayCustomers.length}</Text>
+                  </TouchableOpacity>
+
+                  {/* Owner Only Live Balance Metric */}
+                  {session.role === 'owner' && (
+                    <View style={styles.statCard}>
+                      <Text style={styles.statTitle}>Live Loan Balance</Text>
+                      <Text style={[styles.statValue, { color: '#f59e0b' }]}>{formatCurrency(dayTotalRemaining)}</Text>
+                    </View>
+                  )}
+                </View>
+
+                {/* Day Action Buttons */}
+                <View style={styles.buttonColumn}>
+                  <TouchableOpacity
+                    style={[styles.actionCardButtonFull, { backgroundColor: getDayColor(selectedDay) }]}
+                    onPress={() => {
+                      setColSelectedCustomer(null);
+                      setColSearchQuery('');
+                      setCurrentScreen('add_collection');
+                    }}
+                  >
+                    <Coins size={18} color="#fff" />
+                    <Text style={styles.actionBtnText}>Record Collection Payment</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.actionCardButtonFull, { backgroundColor: '#3b82f6' }]}
+                    onPress={() => setCurrentScreen('add_customer')}
+                  >
+                    <Plus size={18} color="#fff" />
+                    <Text style={styles.actionBtnText}>Add New Customer ({selectedDay.toUpperCase()})</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Add Customer Screen inside Day */}
+                {currentScreen === 'add_customer' && (
+                  <View style={[styles.sectionCard, { marginTop: 16 }]}>
+                    <View style={styles.backTitleRow}>
+                      <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
+                        <ArrowLeft size={18} color="#a855f7" />
+                      </TouchableOpacity>
+                      <Text style={styles.sectionTitle}>Add Customer for {selectedDay.toUpperCase()}</Text>
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Customer Name *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Full Name"
+                        placeholderTextColor="#64748b"
+                        value={custForm.name}
+                        onChangeText={(text) => setCustForm({ ...custForm, name: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Amount Given (Loan Amount) *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="e.g. 10000"
+                        placeholderTextColor="#64748b"
+                        keyboardType="numeric"
+                        value={custForm.loanAmount}
+                        onChangeText={(text) => setCustForm({ ...custForm, loanAmount: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Loan Date (YYYY-MM-DD) *</Text>
+                      <TextInput
+                        style={[styles.input, session.role === 'collector' && styles.readOnlyInput]}
+                        placeholder="YYYY-MM-DD"
+                        placeholderTextColor="#64748b"
+                        value={custForm.loanDate}
+                        onChangeText={(text) => setCustForm({ ...custForm, loanDate: text })}
+                        editable={session.role === 'owner'}
+                      />
+                      {session.role === 'collector' && (
+                        <Text style={[styles.listItemSub, { fontSize: 11, marginTop: 4, color: '#94a3b8' }]}>
+                          Date is fixed to Today's Date for Collectors.
+                        </Text>
+                      )}
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.saveBtn}
+                      onPress={() => handleSaveCustomer(false)}
+                    >
+                      <Text style={styles.saveBtnText}>Save Customer</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {/* Add Collection Screen inside Day */}
+                {currentScreen === 'add_collection' && (
+                  <View style={[styles.sectionCard, { marginTop: 16 }]}>
+                    <View style={styles.backTitleRow}>
+                      <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
+                        <ArrowLeft size={18} color="#a855f7" />
+                      </TouchableOpacity>
+                      <Text style={styles.sectionTitle}>Record Collection ({selectedDay.toUpperCase()})</Text>
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Select Customer *</Text>
+                      <View style={styles.searchRow}>
+                        <Search size={18} color="#94a3b8" style={styles.searchIconLeft} />
+                        <TextInput
+                          style={[styles.input, { paddingLeft: 40 }]}
+                          placeholder="Type customer name..."
+                          placeholderTextColor="#64748b"
+                          value={colSearchQuery}
+                          onChangeText={handleCollectionSearchChange}
+                        />
+                      </View>
+
+                      {showColSuggestions && colSuggestions.length > 0 && (
+                        <View style={styles.suggestionsBox}>
+                          {colSuggestions.map(cust => (
+                            <TouchableOpacity
+                              key={cust.id}
+                              style={styles.suggestionItem}
+                              onPress={() => {
+                                setColSelectedCustomer(cust);
+                                setColSearchQuery(cust.name);
+                                setColSuggestions([]);
+                                setShowColSuggestions(false);
+                              }}
+                            >
+                              <Text style={styles.suggestionName}>{cust.name}</Text>
+                              <Text style={styles.suggestionBal}>Balance: {formatCurrency(cust.remainingAmount)}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+
+                    {colSelectedCustomer && (
+                      <View style={styles.selectedCustomerBox}>
+                        <View style={styles.selectedCustRow}>
+                          <Text style={styles.selectedCustLabel}>Customer Selected:</Text>
+                          <Text style={styles.selectedCustVal}>{colSelectedCustomer.name}</Text>
+                        </View>
+                        <View style={styles.selectedCustRow}>
+                          <Text style={[styles.selectedCustLabel, { color: '#f59e0b' }]}>Remaining Balance:</Text>
+                          <Text style={[styles.selectedCustVal, { color: '#f59e0b' }]}>
+                            {formatCurrency(colSelectedCustomer.remainingAmount)}
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Paid Amount (₹) *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="e.g. 500"
+                        placeholderTextColor="#64748b"
+                        keyboardType="numeric"
+                        value={colPaidAmount}
+                        onChangeText={setColPaidAmount}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Collection Date (YYYY-MM-DD) *</Text>
+                      <TextInput
+                        style={[styles.input, session.role === 'collector' && styles.readOnlyInput]}
+                        placeholder="YYYY-MM-DD"
+                        placeholderTextColor="#64748b"
+                        value={colDate}
+                        onChangeText={setColDate}
+                        editable={session.role === 'owner'}
+                      />
+                      {session.role === 'collector' && (
+                        <Text style={[styles.listItemSub, { fontSize: 11, marginTop: 4, color: '#94a3b8' }]}>
+                          Date is fixed to Today's Date for Collectors.
+                        </Text>
+                      )}
+                    </View>
+
+                    <TouchableOpacity
+                      style={[styles.saveBtn, !colSelectedCustomer && styles.disabledBtn]}
+                      onPress={handleSaveCollection}
+                      disabled={!colSelectedCustomer}
+                    >
+                      <Text style={styles.saveBtnText}>Save Payment</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {/* Day Customer List */}
+                {currentScreen === 'dashboard' && (
+                  <View style={[styles.sectionCard, { marginTop: 16 }]}>
+                    <Text style={styles.cardHeader}>{selectedDay.toUpperCase()} Customers ({activeDayCustomers.length})</Text>
+
+                    {activeDayCustomers.length === 0 ? (
+                      <View style={styles.emptyState}>
+                        <Users size={32} color="#64748b" />
+                        <Text style={styles.emptyStateText}>No customers registered for {selectedDay}.</Text>
+                      </View>
+                    ) : (
+                      activeDayCustomers.map((cust) => {
+                        const isPaidToday = dayPaidCustomerIds.has(cust.id);
+                        return (
+                          <View key={cust.id} style={styles.listItem}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={[styles.listItemTitle, { color: getDayColor(selectedDay) }]}>{cust.name}</Text>
+                              <Text style={styles.listItemSub}>
+                                Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Loan: {formatCurrency(cust.loanAmount)}
+                              </Text>
+                              <Text style={[styles.listItemSub, isPaidToday ? { color: '#10b981' } : { color: '#ef4444' }]}>
+                                {isPaidToday ? '✓ Paid Today' : '✗ Not Paid Today'} • Remaining: {formatCurrency(cust.remainingAmount)}
+                              </Text>
+                            </View>
+
+                            {session.role === 'owner' && (
+                              <TouchableOpacity
+                                style={styles.colDelBtn}
+                                onPress={() => handleDeleteCustomer(selectedDay, cust.id)}
+                              >
+                                <Trash2 size={14} color="#fff" />
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        );
+                      })
+                    )}
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* ============================================================== */}
+            {/* --- TAB: OVERALL VIEW (OWNER ONLY) --- */}
+            {/* ============================================================== */}
+            {activeTab === 'overall' && session.role === 'owner' && (
+              <View style={styles.screenPadding}>
+                <TouchableOpacity
+                  style={styles.backLinkRow}
+                  onPress={() => { setActiveTab('home'); setCurrentScreen('dashboard'); }}
+                >
+                  <ArrowLeft size={18} color="#a855f7" />
+                  <Text style={styles.backLinkText}>Back to Home Schedule</Text>
+                </TouchableOpacity>
+
+                <Text style={styles.screenHeading}>Overall Master Ledger</Text>
+
+                {/* Overall Master Metrics */}
+                <View style={styles.statsGrid}>
+                  <View style={styles.statCard}>
+                    <Text style={styles.statTitle}>Overall Amount Given</Text>
+                    <Text style={[styles.statValue, { color: '#818cf8' }]}>{formatCurrency(overallTotalIssuedAmount)}</Text>
+                  </View>
+                  <View style={styles.statCard}>
+                    <Text style={styles.statTitle}>Total Outstanding</Text>
+                    <Text style={[styles.statValue, { color: '#f59e0b' }]}>{formatCurrency(overallTotalOutstandingPending)}</Text>
+                  </View>
+                  <View style={styles.statCard}>
+                    <Text style={styles.statTitle}>Today's Total Collected</Text>
+                    <Text style={[styles.statValue, { color: '#10b981' }]}>{formatCurrency(overallTodaysCollectedTotal)}</Text>
+                  </View>
+                </View>
+
+                {/* Master Customer List across all 6 days */}
+                <View style={[styles.sectionCard, { marginTop: 16 }]}>
+                  <Text style={styles.cardHeader}>All Customers across 6 Days ({overallCustomers.length})</Text>
+
+                  {overallCustomers.length === 0 ? (
+                    <View style={styles.emptyState}>
+                      <Users size={32} color="#64748b" />
+                      <Text style={styles.emptyStateText}>No customers found in system.</Text>
+                    </View>
+                  ) : (
+                    overallCustomers.map((cust) => {
+                      const dayColor = getDayColor(cust.dayName);
+                      return (
+                        <View key={`${cust.dayName}-${cust.id}`} style={styles.listItem}>
+                          <View style={{ flex: 1 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                              <Text style={[styles.listItemTitle, { color: dayColor }]}>{cust.name}</Text>
+                              <View style={[styles.dayPill, { backgroundColor: dayColor }]}>
+                                <Text style={styles.dayPillText}>{cust.dayName.toUpperCase()}</Text>
+                              </View>
+                            </View>
+                            <Text style={styles.listItemSub}>
+                              Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Loan Issued: {formatCurrency(cust.loanAmount)}
+                            </Text>
+                            <Text style={[styles.listItemSub, { color: '#f59e0b' }]}>
+                              Remaining: {formatCurrency(cust.remainingAmount)} • Status: {cust.status}
+                            </Text>
+                          </View>
+
+                          <TouchableOpacity
+                            style={styles.colDelBtn}
+                            onPress={() => handleDeleteCustomer(cust.dayName, cust.id)}
+                          >
+                            <Trash2 size={14} color="#fff" />
+                          </TouchableOpacity>
+                        </View>
+                      );
+                    })
+                  )}
+                </View>
+              </View>
+            )}
+
+            {/* ============================================================== */}
+            {/* --- TAB: REPORTS VIEW --- */}
+            {/* ============================================================== */}
+            {activeTab === 'reports' && (
+              <View style={styles.screenPadding}>
+                <Text style={styles.screenHeading}>Collections Reports</Text>
+
+                <View style={styles.sectionCard}>
+                  <View style={styles.reportSummaryHeader}>
+                    <View>
+                      <Text style={styles.sectionTitle}>Total Collections</Text>
+                      <Text style={styles.reportHeaderVal}>{formatCurrency(overallTodaysCollectedTotal)}</Text>
+                    </View>
+                  </View>
+
+                  {collections.length === 0 ? (
+                    <View style={styles.emptyState}>
+                      <Clock size={32} color="#64748b" />
+                      <Text style={styles.emptyStateText}>No collection logs recorded.</Text>
+                    </View>
+                  ) : (
+                    collections.map((col) => {
+                      const dayColor = getDayColor(col.dayName);
+                      return (
+                        <View key={col.id} style={styles.listItem}>
+                          <View style={{ flex: 1 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                              <Text style={[styles.listItemTitle, { color: dayColor }]}>{col.customerName}</Text>
+                              <View style={[styles.dayPill, { backgroundColor: dayColor }]}>
+                                <Text style={styles.dayPillText}>{col.dayName?.toUpperCase()}</Text>
+                              </View>
+                            </View>
+                            <Text style={styles.listItemSub}>
+                              By: {col.collectedBy} • {col.collectionDate} {col.createdTime}
+                            </Text>
+                          </View>
+
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <Text style={[styles.listItemAmtCollected, { color: dayColor }]}>+{formatCurrency(col.collectedAmount)}</Text>
+                            {session.role === 'owner' && (
+                              <TouchableOpacity
+                                style={[styles.colDelBtn, { marginTop: 4 }]}
+                                onPress={() => handleDeleteCollection(col.id)}
+                              >
+                                <Trash2 size={12} color="#fff" />
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        </View>
+                      );
+                    })
+                  )}
+                </View>
+              </View>
+            )}
+
+            {/* ============================================================== */}
+            {/* --- TAB: PROFILE VIEW --- */}
+            {/* ============================================================== */}
+            {activeTab === 'profile' && (
+              <View style={styles.screenPadding}>
+                <Text style={styles.screenHeading}>Account Profile</Text>
+
+                <View style={styles.sectionCard}>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>User Name:</Text>
+                    <Text style={styles.detailVal}>{session.name}</Text>
+                  </View>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Role:</Text>
+                    <Text style={[styles.detailVal, { color: '#10b981', fontWeight: 'bold' }]}>{session.role.toUpperCase()}</Text>
+                  </View>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Username:</Text>
+                    <Text style={styles.detailVal}>{session.username}</Text>
+                  </View>
+                </View>
+
+                <TouchableOpacity style={styles.logoutFullBtn} onPress={handleLogout}>
+                  <LogOut size={18} color="#ffffff" style={{ marginRight: 8 }} />
+                  <Text style={styles.logoutFullBtnText}>Logout Account</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+          </ScrollView>
+
+          {/* --- BOTTOM NAVIGATION BAR --- */}
+          <View style={styles.bottomNav}>
+            <TouchableOpacity
+              style={[styles.navItem, activeTab === 'home' && styles.navItemActive]}
+              onPress={() => { setActiveTab('home'); setCurrentScreen('dashboard'); }}
+            >
+              <Calendar size={20} color={activeTab === 'home' ? '#a855f7' : '#94a3b8'} />
+              <Text style={[styles.navText, activeTab === 'home' && styles.navTextActive]}>Schedule</Text>
+            </TouchableOpacity>
+
+            {session.role === 'owner' && (
+              <TouchableOpacity
+                style={[styles.navItem, activeTab === 'overall' && styles.navItemActive]}
+                onPress={() => { setActiveTab('overall'); setCurrentScreen('dashboard'); }}
+              >
+                <Layers size={20} color={activeTab === 'overall' ? '#a855f7' : '#94a3b8'} />
+                <Text style={[styles.navText, activeTab === 'overall' && styles.navTextActive]}>Overall</Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={[styles.navItem, activeTab === 'reports' && styles.navItemActive]}
+              onPress={() => { setActiveTab('reports'); }}
+            >
+              <ClipboardList size={20} color={activeTab === 'reports' ? '#a855f7' : '#94a3b8'} />
+              <Text style={[styles.navText, activeTab === 'reports' && styles.navTextActive]}>Reports</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.navItem, activeTab === 'profile' && styles.navItemActive]}
+              onPress={() => { setActiveTab('profile'); }}
+            >
+              <UserIcon size={20} color={activeTab === 'profile' ? '#a855f7' : '#94a3b8'} />
+              <Text style={[styles.navText, activeTab === 'profile' && styles.navTextActive]}>Profile</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+    </SafeAreaView>
+  );
+}
+
+// --- DESIGNS & STYLES (LIGHT PURPLE / VIOLET SOFT DARK THEME) ---
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#2e1065'
+  },
+  appWrapper: {
+    flex: 1,
+    backgroundColor: '#2e1065'
+  },
+  toast: {
+    position: 'absolute',
+    top: 50,
+    left: 20,
+    right: 20,
+    zIndex: 9999,
+    padding: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 5
+  },
+  toastSuccess: {
+    backgroundColor: '#7e22ce'
+  },
+  toastError: {
+    backgroundColor: '#b91c1c'
+  },
+  toastText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: 'bold',
+    textAlign: 'center'
+  },
+  loadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(46, 16, 101, 0.75)',
+    zIndex: 999,
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  loginContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+    backgroundColor: '#2e1065'
+  },
+  loginCard: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: '#3b0764',
+    borderRadius: 16,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: '#7e22ce',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8
+  },
+  logoContainer: {
+    alignItems: 'center',
+    marginBottom: 20
+  },
+  appLogo: {
+    width: 72,
+    height: 72,
+    borderRadius: 16,
+    marginBottom: 10
+  },
+  appNameText: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#ffffff'
+  },
+  appSubtitleText: {
+    fontSize: 12,
+    color: '#e9d5ff',
+    marginTop: 2
+  },
+  roleToggleContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#2e1065',
+    borderRadius: 8,
+    padding: 4,
+    marginBottom: 20
+  },
+  roleBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderRadius: 6
+  },
+  roleBtnActive: {
+    backgroundColor: '#a855f7'
+  },
+  roleBtnText: {
+    color: '#d8b4fe',
+    fontSize: 13,
+    fontWeight: 'bold'
+  },
+  roleBtnTextActive: {
+    color: '#ffffff'
+  },
+  headerBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#3b0764',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#7e22ce'
+  },
+  headerBrandRow: {
+    flexDirection: 'row',
+    alignItems: 'center'
+  },
+  headerLogo: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    marginRight: 10
+  },
+  headerTitle: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: 'bold'
+  },
+  headerSub: {
+    color: '#e9d5ff',
+    fontSize: 11
+  },
+  headerLogoutBtn: {
+    backgroundColor: '#581c87',
+    padding: 8,
+    borderRadius: 8
+  },
+  mainScroll: {
+    flex: 1
+  },
+  screenPadding: {
+    padding: 16
+  },
+  screenHeading: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#ffffff',
+    marginBottom: 16
+  },
+  daysGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between'
+  },
+  dayCard: {
+    width: '48%',
+    backgroundColor: '#3b0764',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 4
+  },
+  dayCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12
+  },
+  dayBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6
+  },
+  dayBadgeText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: 'bold'
+  },
+  dayCardTitle: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 4
+  },
+  dayCardSub: {
+    color: '#e9d5ff',
+    fontSize: 12
+  },
+  overallCard: {
+    backgroundColor: '#3b0764',
+    borderRadius: 14,
+    padding: 18,
+    borderWidth: 2,
+    borderColor: '#f59e0b',
+    marginTop: 8
+  },
+  overallCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center'
+  },
+  overallCardTitle: {
+    color: '#f59e0b',
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 4
+  },
+  overallCardSub: {
+    color: '#e9d5ff',
+    fontSize: 12
+  },
+  backLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14
+  },
+  backLinkText: {
+    color: '#a855f7',
+    fontWeight: 'bold',
+    marginLeft: 6,
+    fontSize: 14
+  },
+  dayBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16
+  },
+  dayBannerBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    marginRight: 10
+  },
+  dayBannerBadgeText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: 'bold'
+  },
+  dayBannerTitle: {
+    color: '#ffffff',
+    fontSize: 20,
+    fontWeight: 'bold'
+  },
+  statsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between'
+  },
+  statCard: {
+    width: '48%',
+    backgroundColor: '#3b0764',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#7e22ce'
+  },
+  statTitle: {
+    color: '#e9d5ff',
+    fontSize: 11,
+    fontWeight: 'bold',
+    textTransform: 'uppercase',
+    marginBottom: 6
+  },
+  statValue: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: 'bold'
+  },
+  buttonColumn: {
+    flexDirection: 'column',
+    marginTop: 4
+  },
+  actionCardButtonFull: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 10,
+    marginBottom: 12
+  },
+  actionBtnText: {
+    color: '#ffffff',
+    fontWeight: 'bold',
+    fontSize: 15,
+    marginLeft: 8
+  },
+  sectionCard: {
+    backgroundColor: '#3b0764',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#7e22ce'
+  },
+  sectionTitle: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: 'bold',
+    marginBottom: 14
+  },
+  cardHeader: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: 'bold',
+    marginBottom: 12
+  },
+  formGroup: {
+    marginBottom: 14
+  },
+  label: {
+    color: '#e9d5ff',
+    fontSize: 12,
+    fontWeight: 'bold',
+    marginBottom: 6,
+    textTransform: 'uppercase'
+  },
+  input: {
+    backgroundColor: '#2e1065',
+    borderWidth: 1,
+    borderColor: '#7e22ce',
+    borderRadius: 8,
+    padding: 12,
+    color: '#ffffff',
+    fontSize: 14
+  },
+  readOnlyInput: {
+    backgroundColor: '#581c87',
+    color: '#e9d5ff'
+  },
+  primaryBtn: {
+    backgroundColor: '#a855f7',
+    borderRadius: 8,
+    padding: 14,
+    alignItems: 'center',
+    marginTop: 10
+  },
+  primaryBtnText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: 'bold'
+  },
+  saveBtn: {
+    backgroundColor: '#a855f7',
+    borderRadius: 8,
+    padding: 14,
+    alignItems: 'center',
+    marginTop: 10
+  },
+  saveBtnText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: 'bold'
+  },
+  disabledBtn: {
+    opacity: 0.5
+  },
+  searchRow: {
+    position: 'relative',
+    justifyContent: 'center'
+  },
+  searchIconLeft: {
+    position: 'absolute',
+    left: 12,
+    zIndex: 1
+  },
+  suggestionsBox: {
+    backgroundColor: '#2e1065',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#7e22ce',
+    marginTop: 4,
+    maxHeight: 160
+  },
+  suggestionItem: {
+    padding: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#3b0764',
+    flexDirection: 'row',
+    justifyContent: 'space-between'
+  },
+  suggestionName: {
+    color: '#ffffff',
+    fontWeight: 'bold'
+  },
+  suggestionBal: {
+    color: '#f59e0b',
+    fontSize: 12
+  },
+  selectedCustomerBox: {
+    backgroundColor: '#2e1065',
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#a855f7',
+    marginBottom: 14
+  },
+  selectedCustRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 4
+  },
+  selectedCustLabel: {
+    color: '#e9d5ff',
+    fontSize: 12
+  },
+  selectedCustVal: {
+    color: '#ffffff',
+    fontWeight: 'bold',
+    fontSize: 13
+  },
+  listItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#581c87'
+  },
+  listItemTitle: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: 'bold'
+  },
+  listItemSub: {
+    color: '#e9d5ff',
+    fontSize: 12,
+    marginTop: 4
+  },
+  listItemAmtCollected: {
+    fontWeight: 'bold',
+    fontSize: 15
+  },
+  dayPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginLeft: 8
+  },
+  dayPillText: {
+    color: '#ffffff',
+    fontSize: 10,
+    fontWeight: 'bold'
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 30
+  },
+  emptyStateText: {
+    color: '#e9d5ff',
+    fontSize: 14,
+    marginTop: 8
+  },
+  backTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14
+  },
+  backBtn: {
+    paddingRight: 10
+  },
+  reportSummaryHeader: {
+    marginBottom: 14
+  },
+  reportHeaderVal: {
+    color: '#a855f7',
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginTop: 4
+  },
+  detailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#581c87'
+  },
+  detailLabel: {
+    color: '#e9d5ff',
+    fontSize: 14
+  },
+  detailVal: {
+    color: '#ffffff',
+    fontWeight: 'bold',
+    fontSize: 14
+  },
+  logoutFullBtn: {
+    flexDirection: 'row',
+    backgroundColor: '#b91c1c',
+    borderRadius: 8,
+    padding: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 20
+  },
+  logoutFullBtnText: {
+    color: '#ffffff',
+    fontWeight: 'bold',
+    fontSize: 15
+  },
+  demoCredentialsText: {
+    color: '#e9d5ff',
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 16
+  },
+  bottomNav: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 60,
+    backgroundColor: '#3b0764',
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: '#7e22ce'
+  },
+  navItem: {
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  navItemActive: {},
+  navText: {
+    fontSize: 10,
+    color: '#94a3b8',
+    marginTop: 2
+  },
+  navTextActive: {
+    color: '#a855f7',
+    fontWeight: 'bold'
+  },
+  colDelBtn: {
+    backgroundColor: '#b91c1c',
+    padding: 6,
+    borderRadius: 6
+  }
+});
