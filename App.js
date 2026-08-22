@@ -133,6 +133,18 @@ export default function App() {
     status: 'Active'
   });
 
+  // Day Customer View Filter Tabs State
+  const [dayCustViewFilter, setDayCustViewFilter] = useState('active'); // active, unpaid_today, baddebt, closed
+
+  // Owner Management Form State
+  const [ownerForm, setOwnerForm] = useState({
+    name: '',
+    phone: '',
+    username: '',
+    password: '',
+    confirmPassword: ''
+  });
+
   // Report States
   const [reportType, setReportType] = useState('collections'); // 'collections' or 'amount_given'
   const [reportPeriod, setReportPeriod] = useState('today'); // 'today', 'yesterday', 'weekly', 'custom'
@@ -624,6 +636,164 @@ export default function App() {
     setCurrentScreen('edit_collector');
   };
 
+  const openEditCustomer = (dayName, cust) => {
+    setSelectedDay(dayName);
+    setSelectedCustomerId(cust.id);
+    setCustForm({
+      name: cust.name,
+      loanAmount: String(cust.loanAmount),
+      loanDate: cust.loanDate || cust.loandate || ''
+    });
+    setCurrentScreen('edit_customer');
+  };
+
+  const handleSaveCustomerEdit = async () => {
+    const { name, loanAmount, loanDate } = custForm;
+    if (!name.trim()) {
+      triggerToast('Name is required.', 'error');
+      return;
+    }
+
+    const amt = loanAmount ? Number(loanAmount) : undefined;
+    if (amt !== undefined && (isNaN(amt) || amt <= 0)) {
+      triggerToast('Loan Amount must be a positive number.', 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await apiFetch(`${API_URL}/customers/${selectedDay}/${selectedCustomerId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: name.trim(),
+          loanAmount: amt,
+          loanDate
+        })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        triggerToast('Record updated successfully.', 'success');
+        setCurrentScreen('dashboard');
+        fetchBackendData();
+      } else {
+        triggerToast(data.error || 'Failed to update details.', 'error');
+      }
+    } catch (e) {
+      triggerToast('Network request failed.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSaveCollectionEdit = async () => {
+    if (!editColAmount.trim() || !editColDate.trim()) {
+      triggerToast('Amount and Date are required.', 'error');
+      return;
+    }
+    const amt = Number(editColAmount);
+    if (isNaN(amt) || amt <= 0) {
+      triggerToast('Amount must be a positive number.', 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await apiFetch(`${API_URL}/collections/${selectedCollectionId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          collectedAmount: amt,
+          collectionDate: editColDate
+        })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        triggerToast('Collection updated successfully.', 'success');
+        setSelectedCollectionId(null);
+        setEditColAmount('');
+        setEditColDate('');
+        setCurrentScreen('dashboard');
+        fetchBackendData();
+      } else {
+        triggerToast(data.error || 'Failed to update collection.', 'error');
+      }
+    } catch (e) {
+      triggerToast('Server request failed.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      triggerToast('All password fields are mandatory.', 'error');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      triggerToast('Passwords do not match.', 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await apiFetch(`${API_URL}/users/${session.id}/password`, {
+        method: 'PUT',
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        triggerToast('Password changed successfully!', 'success');
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+      } else {
+        triggerToast(data.error || 'Failed to update password.', 'error');
+      }
+    } catch (e) {
+      triggerToast('Server request failed.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSaveOwner = async () => {
+    const { name, phone, username, password, confirmPassword } = ownerForm;
+    if (!name.trim() || !phone.trim() || !username.trim() || !password.trim()) {
+      triggerToast('All fields are mandatory.', 'error');
+      return;
+    }
+    if (password !== confirmPassword) {
+      triggerToast('Passwords do not match.', 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await apiFetch(`${API_URL}/owners`, {
+        method: 'POST',
+        body: JSON.stringify({ name, phone, username, password })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        triggerToast(`Added Owner profile for ${name}`, 'success');
+        setOwnerForm({
+          name: '',
+          phone: '',
+          username: '',
+          password: '',
+          confirmPassword: ''
+        });
+        setCurrentScreen('dashboard');
+        fetchBackendData();
+      } else {
+        triggerToast(data.error || 'Failed to create owner.', 'error');
+      }
+    } catch (e) {
+      triggerToast('Server request failed.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   // Helper customer search for collection entry
   const handleCollectionSearchChange = (text) => {
     setColSearchQuery(text);
@@ -646,9 +816,22 @@ export default function App() {
   yDate.setDate(yDate.getDate() - 1);
   const yesterdayStr = yDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
+  // Weekly Cycle Helper (Starts Thursday, ends Tuesday, refreshes Thursday)
+  const getMostRecentThursday = (fromDate = new Date()) => {
+    const date = new Date(fromDate.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const day = date.getDay(); // 0 is Sunday, 1 is Monday, ..., 4 is Thursday
+    const daysToSubtract = (day >= 4) ? (day - 4) : (day + 3);
+    const resultDate = new Date(date);
+    resultDate.setDate(date.getDate() - daysToSubtract);
+    return resultDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  };
+
+  const cycleStartDate = getMostRecentThursday();
+
   // Calculate day-specific customer stats
   const activeDayCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'Active');
   const closedDayCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'Closed');
+  const dayBadDebtCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'BadDebt');
 
   const dayTotalRemaining = (dayCustomers[selectedDay] || []).reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
   const dayTodaysCollections = collections.filter(c => c.dayName === selectedDay && c.collectionDate === todayStr);
@@ -665,9 +848,26 @@ export default function App() {
     (dayCustomers[dayKey] || []).map(c => ({ ...c, dayName: dayKey }))
   );
 
-  const overallTotalIssuedAmount = allWeeklyCustomersList.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
   const overallTotalOutstandingPending = allWeeklyCustomersList.reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
   const overallTodaysCollectedTotal = collections.filter(c => c.collectionDate === todayStr).reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+
+  const overallTodaysIssuedLoanTotal = allWeeklyCustomersList
+    .filter(c => (c.loanDate || c.loandate) === todayStr)
+    .reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
+
+  const weeklyCycleIssuedLoanTotal = allWeeklyCustomersList
+    .filter(c => {
+      const lDate = c.loanDate || c.loandate || '';
+      return lDate >= cycleStartDate && lDate <= todayStr;
+    })
+    .reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
+
+  const weeklyCycleCollectedTotal = collections
+    .filter(c => {
+      const colDateVal = c.collectionDate || '';
+      return colDateVal >= cycleStartDate && colDateVal <= todayStr;
+    })
+    .reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
 
   const filteredCollectors = users.filter(u =>
     (u.name || '').toLowerCase().includes(collectorSearch.toLowerCase()) ||
@@ -939,6 +1139,56 @@ export default function App() {
                   </View>
                 )}
 
+                {/* Edit Customer Screen inside Day (Now at top) */}
+                {currentScreen === 'edit_customer' && (
+                  <View style={[styles.sectionCard, { marginTop: 16 }]}>
+                    <View style={styles.backTitleRow}>
+                      <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
+                        <ArrowLeft size={18} color="#a855f7" />
+                      </TouchableOpacity>
+                      <Text style={styles.sectionTitle}>Edit Customer for {selectedDay.toUpperCase()}</Text>
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Customer Name *</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={custForm.name}
+                        onChangeText={(text) => setCustForm({ ...custForm, name: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Amount Given (Loan Amount) *</Text>
+                      <TextInput
+                        style={styles.input}
+                        keyboardType="numeric"
+                        value={custForm.loanAmount}
+                        onChangeText={(text) => setCustForm({ ...custForm, loanAmount: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Loan Date (YYYY-MM-DD) *</Text>
+                      <TextInput
+                        style={[styles.input, session.role === 'collector' && styles.readOnlyInput]}
+                        placeholder="YYYY-MM-DD"
+                        placeholderTextColor="#64748b"
+                        value={custForm.loanDate}
+                        onChangeText={(text) => setCustForm({ ...custForm, loanDate: text })}
+                        editable={session.role === 'owner'}
+                      />
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.saveBtn}
+                      onPress={handleSaveCustomerEdit}
+                    >
+                      <Text style={styles.saveBtnText}>Update Customer</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
                 {/* Add Collection Screen inside Day (Now at top) */}
                 {currentScreen === 'add_collection' && (
                   <View style={[styles.sectionCard, { marginTop: 16 }]}>
@@ -963,7 +1213,7 @@ export default function App() {
                       </View>
 
                       {showColSuggestions && colSuggestions.length > 0 && (
-                        <View style={styles.suggestionsBox}>
+                        <ScrollView style={styles.suggestionsBox} keyboardShouldPersistTaps="handled">
                           {colSuggestions.map(cust => (
                             <TouchableOpacity
                               key={cust.id}
@@ -979,7 +1229,7 @@ export default function App() {
                               <Text style={styles.suggestionBal}>Balance: {formatCurrency(cust.remainingAmount)}</Text>
                             </TouchableOpacity>
                           ))}
-                        </View>
+                        </ScrollView>
                       )}
                     </View>
 
@@ -1066,45 +1316,113 @@ export default function App() {
                   )}
                 </View>
 
-                {/* Day Customer List */}
+                {/* Day Customer List Sub-Tabs */}
                 {currentScreen === 'dashboard' && (
-                  <View style={[styles.sectionCard, { marginTop: 16 }]}>
-                    <Text style={styles.cardHeader}>{selectedDay.toUpperCase()} Customers ({activeDayCustomers.length})</Text>
-
-                    {activeDayCustomers.length === 0 ? (
-                      <View style={styles.emptyState}>
-                        <Users size={32} color="#64748b" />
-                        <Text style={styles.emptyStateText}>No customers registered for {selectedDay}.</Text>
-                      </View>
-                    ) : (
-                      activeDayCustomers.map((cust) => {
-                        const isPaidToday = dayPaidCustomerIds.has(cust.id);
-                        return (
-                          <View key={cust.id} style={styles.listItem}>
-                            <View style={{ flex: 1 }}>
-                              <Text style={[styles.listItemTitle, { color: getDayColor(selectedDay) }]}>{cust.name}</Text>
-                              <Text style={styles.listItemSub}>
-                                Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Loan: {formatCurrency(cust.loanAmount)}
-                              </Text>
-                              <Text style={[styles.listItemSub, isPaidToday ? { color: '#10b981' } : { color: '#ef4444' }]}>
-                                {isPaidToday ? '✓ Paid Today' : '✗ Not Paid Today'} • Remaining: {formatCurrency(cust.remainingAmount)}
-                              </Text>
-                            </View>
-
-                            {session.role === 'owner' && (
-                              <TouchableOpacity
-                                style={styles.colDelBtn}
-                                onPress={() => handleDeleteCustomer(selectedDay, cust.id)}
-                              >
-                                <Trash2 size={14} color="#fff" />
-                              </TouchableOpacity>
-                            )}
-                          </View>
-                        );
-                      })
-                    )}
+                  <View style={styles.reportSelectorTabs}>
+                    <TouchableOpacity
+                      style={[styles.dayReportTabBtn, dayCustViewFilter === 'active' && styles.dayReportTabBtnActive]}
+                      onPress={() => setDayCustViewFilter('active')}
+                    >
+                      <Text style={[styles.dayReportTabText, dayCustViewFilter === 'active' && styles.dayReportTabTextActive]}>
+                        Active ({activeDayCustomers.length})
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.dayReportTabBtn, dayCustViewFilter === 'unpaid_today' && styles.dayReportTabBtnActive]}
+                      onPress={() => setDayCustViewFilter('unpaid_today')}
+                    >
+                      <Text style={[styles.dayReportTabText, dayCustViewFilter === 'unpaid_today' && styles.dayReportTabTextActive]}>
+                        Unpaid ({dayUnpaidTodayCustomers.length})
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.dayReportTabBtn, dayCustViewFilter === 'baddebt' && styles.dayReportTabBtnActive]}
+                      onPress={() => setDayCustViewFilter('baddebt')}
+                    >
+                      <Text style={[styles.dayReportTabText, dayCustViewFilter === 'baddebt' && styles.dayReportTabTextActive]}>
+                        Bad Debt ({dayBadDebtCustomers.length})
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.dayReportTabBtn, dayCustViewFilter === 'closed' && styles.dayReportTabBtnActive]}
+                      onPress={() => setDayCustViewFilter('closed')}
+                    >
+                      <Text style={[styles.dayReportTabText, dayCustViewFilter === 'closed' && styles.dayReportTabTextActive]}>
+                        Closed ({closedDayCustomers.length})
+                      </Text>
+                    </TouchableOpacity>
                   </View>
                 )}
+
+                {/* Day Customer List (Tab Filtered) */}
+                {currentScreen === 'dashboard' && (() => {
+                  let targetList = [];
+                  let emptyMsg = '';
+                  if (dayCustViewFilter === 'active') {
+                    targetList = activeDayCustomers;
+                    emptyMsg = `No active customers registered for ${selectedDay}.`;
+                  } else if (dayCustViewFilter === 'unpaid_today') {
+                    targetList = dayUnpaidTodayCustomers;
+                    emptyMsg = `All customers paid today for ${selectedDay}.`;
+                  } else if (dayCustViewFilter === 'baddebt') {
+                    targetList = dayBadDebtCustomers;
+                    emptyMsg = `No bad debt customers for ${selectedDay}.`;
+                  } else if (dayCustViewFilter === 'closed') {
+                    targetList = closedDayCustomers;
+                    emptyMsg = `No closed customer records for ${selectedDay}.`;
+                  }
+
+                  return (
+                    <View style={[styles.sectionCard, { marginTop: 8 }]}>
+                      <Text style={styles.cardHeader}>
+                        {selectedDay.toUpperCase()} - {dayCustViewFilter.replace('_', ' ').toUpperCase()} ({targetList.length})
+                      </Text>
+
+                      {targetList.length === 0 ? (
+                        <View style={styles.emptyState}>
+                          <Users size={32} color="#64748b" />
+                          <Text style={styles.emptyStateText}>{emptyMsg}</Text>
+                        </View>
+                      ) : (
+                        targetList.map((cust) => {
+                          const isPaidToday = dayPaidCustomerIds.has(cust.id);
+                          return (
+                            <View key={cust.id} style={styles.listItem}>
+                              <View style={{ flex: 1 }}>
+                                <Text style={[styles.listItemTitle, { color: getDayColor(selectedDay) }]}>{cust.name}</Text>
+                                <Text style={styles.listItemSub}>
+                                  Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Loan: {formatCurrency(cust.loanAmount)}
+                                </Text>
+                                <Text style={[styles.listItemSub, isPaidToday ? { color: '#10b981' } : { color: '#ef4444' }]}>
+                                  {isPaidToday ? '✓ Paid Today' : '✗ Not Paid Today'} • Remaining: {formatCurrency(cust.remainingAmount)}
+                                </Text>
+                              </View>
+
+                              <View style={styles.rowActions}>
+                                {session.role === 'owner' && (
+                                  <TouchableOpacity
+                                    style={styles.listEditBtn}
+                                    onPress={() => openEditCustomer(selectedDay, cust)}
+                                  >
+                                    <Edit3 size={14} color="#fff" />
+                                  </TouchableOpacity>
+                                )}
+                                {session.role === 'owner' && (
+                                  <TouchableOpacity
+                                    style={styles.colDelBtn}
+                                    onPress={() => handleDeleteCustomer(selectedDay, cust.id)}
+                                  >
+                                    <Trash2 size={14} color="#fff" />
+                                  </TouchableOpacity>
+                                )}
+                              </View>
+                            </View>
+                          );
+                        })
+                      )}
+                    </View>
+                  );
+                })()}
               </View>
             )}
 
@@ -1113,72 +1431,141 @@ export default function App() {
             {/* ============================================================== */}
             {activeTab === 'overall' && session.role === 'owner' && (
               <View style={styles.screenPadding}>
-                <TouchableOpacity
-                  style={styles.backLinkRow}
-                  onPress={() => { setActiveTab('home'); setCurrentScreen('dashboard'); }}
-                >
-                  <ArrowLeft size={18} color="#a855f7" />
-                  <Text style={styles.backLinkText}>Back to Home Schedule</Text>
-                </TouchableOpacity>
+                {currentScreen === 'dashboard' && (
+                  <View>
+                    <TouchableOpacity
+                      style={styles.backLinkRow}
+                      onPress={() => { setActiveTab('home'); setCurrentScreen('dashboard'); }}
+                    >
+                      <ArrowLeft size={18} color="#a855f7" />
+                      <Text style={styles.backLinkText}>Back to Home Schedule</Text>
+                    </TouchableOpacity>
 
-                <Text style={styles.screenHeading}>Overall Master Ledger</Text>
+                    <Text style={styles.screenHeading}>Overall Master Ledger</Text>
 
-                {/* Overall Master Metrics */}
-                <View style={styles.statsGrid}>
-                  <View style={styles.statCard}>
-                    <Text style={styles.statTitle}>Overall Amount Given</Text>
-                    <Text style={[styles.statValue, { color: '#818cf8' }]}>{formatCurrency(overallTotalIssuedAmount)}</Text>
-                  </View>
-                  <View style={styles.statCard}>
-                    <Text style={styles.statTitle}>Total Outstanding</Text>
-                    <Text style={[styles.statValue, { color: '#f59e0b' }]}>{formatCurrency(overallTotalOutstandingPending)}</Text>
-                  </View>
-                  <View style={styles.statCard}>
-                    <Text style={styles.statTitle}>Today's Total Collected</Text>
-                    <Text style={[styles.statValue, { color: '#10b981' }]}>{formatCurrency(overallTodaysCollectedTotal)}</Text>
-                  </View>
-                </View>
-
-                {/* Master Customer List across all 6 days */}
-                <View style={[styles.sectionCard, { marginTop: 16 }]}>
-                  <Text style={styles.cardHeader}>All Customers across 6 Days ({overallCustomers.length})</Text>
-
-                  {overallCustomers.length === 0 ? (
-                    <View style={styles.emptyState}>
-                      <Users size={32} color="#64748b" />
-                      <Text style={styles.emptyStateText}>No customers found in system.</Text>
+                    {/* Overall Master Metrics */}
+                    <View style={styles.statsGrid}>
+                      <View style={styles.statCard}>
+                        <Text style={styles.statTitle}>Today's Given</Text>
+                        <Text style={[styles.statValue, { color: '#818cf8' }]}>{formatCurrency(overallTodaysIssuedLoanTotal)}</Text>
+                      </View>
+                      <View style={styles.statCard}>
+                        <Text style={styles.statTitle}>Today's Collected</Text>
+                        <Text style={[styles.statValue, { color: '#10b981' }]}>{formatCurrency(overallTodaysCollectedTotal)}</Text>
+                      </View>
+                      <View style={styles.statCard}>
+                        <Text style={styles.statTitle}>Total Outstanding</Text>
+                        <Text style={[styles.statValue, { color: '#f59e0b' }]}>{formatCurrency(overallTotalOutstandingPending)}</Text>
+                      </View>
+                      <View style={styles.statCard}>
+                        <Text style={styles.statTitle}>Weekly Given (Thu-Tue)</Text>
+                        <Text style={[styles.statValue, { color: '#c084fc' }]}>{formatCurrency(weeklyCycleIssuedLoanTotal)}</Text>
+                      </View>
+                      <View style={styles.statCard}>
+                        <Text style={styles.statTitle}>Weekly Collected (Thu-Tue)</Text>
+                        <Text style={[styles.statValue, { color: '#34d399' }]}>{formatCurrency(weeklyCycleCollectedTotal)}</Text>
+                      </View>
                     </View>
-                  ) : (
-                    overallCustomers.map((cust) => {
-                      const dayColor = getDayColor(cust.dayName);
-                      return (
-                        <View key={`${cust.dayName}-${cust.id}`} style={styles.listItem}>
-                          <View style={{ flex: 1 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                              <Text style={[styles.listItemTitle, { color: dayColor }]}>{cust.name}</Text>
-                              <View style={[styles.dayPill, { backgroundColor: dayColor }]}>
-                                <Text style={styles.dayPillText}>{cust.dayName.toUpperCase()}</Text>
+
+                    {/* Master Customer List across all 6 days */}
+                    <View style={[styles.sectionCard, { marginTop: 16 }]}>
+                      <Text style={styles.cardHeader}>All Customers across 6 Days ({overallCustomers.length})</Text>
+
+                      {overallCustomers.length === 0 ? (
+                        <View style={styles.emptyState}>
+                          <Users size={32} color="#64748b" />
+                          <Text style={styles.emptyStateText}>No customers found in system.</Text>
+                        </View>
+                      ) : (
+                        overallCustomers.map((cust) => {
+                          const dayColor = getDayColor(cust.dayName);
+                          return (
+                            <View key={`${cust.dayName}-${cust.id}`} style={styles.listItem}>
+                              <View style={{ flex: 1 }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                  <Text style={[styles.listItemTitle, { color: dayColor }]}>{cust.name}</Text>
+                                  <View style={[styles.dayPill, { backgroundColor: dayColor }]}>
+                                    <Text style={styles.dayPillText}>{cust.dayName.toUpperCase()}</Text>
+                                  </View>
+                                </View>
+                                <Text style={styles.listItemSub}>
+                                  Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Loan Issued: {formatCurrency(cust.loanAmount)}
+                                </Text>
+                                <Text style={[styles.listItemSub, { color: '#f59e0b' }]}>
+                                  Remaining: {formatCurrency(cust.remainingAmount)} • Status: {cust.status}
+                                </Text>
+                              </View>
+
+                              <View style={styles.rowActions}>
+                                <TouchableOpacity
+                                  style={styles.listEditBtn}
+                                  onPress={() => openEditCustomer(cust.dayName, cust)}
+                                >
+                                  <Edit3 size={14} color="#fff" />
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                  style={styles.colDelBtn}
+                                  onPress={() => handleDeleteCustomer(cust.dayName, cust.id)}
+                                >
+                                  <Trash2 size={14} color="#fff" />
+                                </TouchableOpacity>
                               </View>
                             </View>
-                            <Text style={styles.listItemSub}>
-                              Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Loan Issued: {formatCurrency(cust.loanAmount)}
-                            </Text>
-                            <Text style={[styles.listItemSub, { color: '#f59e0b' }]}>
-                              Remaining: {formatCurrency(cust.remainingAmount)} • Status: {cust.status}
-                            </Text>
-                          </View>
+                          );
+                        })
+                      )}
+                    </View>
+                  </View>
+                )}
 
-                          <TouchableOpacity
-                            style={styles.colDelBtn}
-                            onPress={() => handleDeleteCustomer(cust.dayName, cust.id)}
-                          >
-                            <Trash2 size={14} color="#fff" />
-                          </TouchableOpacity>
-                        </View>
-                      );
-                    })
-                  )}
-                </View>
+                {currentScreen === 'edit_customer' && (
+                  <View style={styles.sectionCard}>
+                    <View style={styles.backTitleRow}>
+                      <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
+                        <ArrowLeft size={18} color="#a855f7" />
+                      </TouchableOpacity>
+                      <Text style={styles.sectionTitle}>Edit Customer ({selectedDay.toUpperCase()})</Text>
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Customer Name *</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={custForm.name}
+                        onChangeText={(text) => setCustForm({ ...custForm, name: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Amount Given (Loan Amount) *</Text>
+                      <TextInput
+                        style={styles.input}
+                        keyboardType="numeric"
+                        value={custForm.loanAmount}
+                        onChangeText={(text) => setCustForm({ ...custForm, loanAmount: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Loan Date (YYYY-MM-DD) *</Text>
+                      <TextInput
+                        style={[styles.input, session.role === 'collector' && styles.readOnlyInput]}
+                        placeholder="YYYY-MM-DD"
+                        placeholderTextColor="#64748b"
+                        value={custForm.loanDate}
+                        onChangeText={(text) => setCustForm({ ...custForm, loanDate: text })}
+                        editable={session.role === 'owner'}
+                      />
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.saveBtn}
+                      onPress={handleSaveCustomerEdit}
+                    >
+                      <Text style={styles.saveBtnText}>Update Customer</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             )}
 
@@ -1428,54 +1815,108 @@ export default function App() {
             {/* ============================================================== */}
             {activeTab === 'reports' && (
               <View style={styles.screenPadding}>
-                <Text style={styles.screenHeading}>Collections Reports</Text>
+                {currentScreen === 'dashboard' && (
+                  <View>
+                    <Text style={styles.screenHeading}>Collections Reports</Text>
 
-                <View style={styles.sectionCard}>
-                  <View style={styles.reportSummaryHeader}>
-                    <View>
-                      <Text style={styles.sectionTitle}>Total Collections</Text>
-                      <Text style={styles.reportHeaderVal}>{formatCurrency(overallTodaysCollectedTotal)}</Text>
-                    </View>
-                  </View>
+                    <View style={styles.sectionCard}>
+                      <View style={styles.reportSummaryHeader}>
+                        <View>
+                          <Text style={styles.sectionTitle}>Total Collections</Text>
+                          <Text style={styles.reportHeaderVal}>{formatCurrency(overallTodaysCollectedTotal)}</Text>
+                        </View>
+                      </View>
 
-                  {collections.length === 0 ? (
-                    <View style={styles.emptyState}>
-                      <Clock size={32} color="#64748b" />
-                      <Text style={styles.emptyStateText}>No collection logs recorded.</Text>
-                    </View>
-                  ) : (
-                    collections.map((col) => {
-                      const dayColor = getDayColor(col.dayName);
-                      return (
-                        <View key={col.id} style={styles.listItem}>
-                          <View style={{ flex: 1 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                              <Text style={[styles.listItemTitle, { color: dayColor }]}>{col.customerName}</Text>
-                              <View style={[styles.dayPill, { backgroundColor: dayColor }]}>
-                                <Text style={styles.dayPillText}>{col.dayName?.toUpperCase()}</Text>
+                      {collections.length === 0 ? (
+                        <View style={styles.emptyState}>
+                          <Clock size={32} color="#64748b" />
+                          <Text style={styles.emptyStateText}>No collection logs recorded.</Text>
+                        </View>
+                      ) : (
+                        collections.map((col) => {
+                          const dayColor = getDayColor(col.dayName);
+                          return (
+                            <View key={col.id} style={styles.listItem}>
+                              <View style={{ flex: 1 }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                  <Text style={[styles.listItemTitle, { color: dayColor }]}>{col.customerName}</Text>
+                                  <View style={[styles.dayPill, { backgroundColor: dayColor }]}>
+                                    <Text style={styles.dayPillText}>{col.dayName?.toUpperCase()}</Text>
+                                  </View>
+                                </View>
+                                <Text style={styles.listItemSub}>
+                                  By: {col.collectedBy} • {col.collectionDate} {col.createdTime}
+                                </Text>
+                              </View>
+
+                              <View style={{ alignItems: 'flex-end' }}>
+                                <Text style={[styles.listItemAmtCollected, { color: dayColor }]}>+{formatCurrency(col.collectedAmount)}</Text>
+                                {session.role === 'owner' && (
+                                  <View style={[styles.rowActions, { marginTop: 4 }]}>
+                                    <TouchableOpacity
+                                      style={[styles.listEditBtn, { padding: 6, marginRight: 4 }]}
+                                      onPress={() => {
+                                        setSelectedCollectionId(col.id);
+                                        setEditColAmount(String(col.collectedAmount));
+                                        setEditColDate(col.collectionDate);
+                                        setCurrentScreen('edit_collection');
+                                      }}
+                                    >
+                                      <Edit3 size={12} color="#fff" />
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                      style={styles.colDelBtn}
+                                      onPress={() => handleDeleteCollection(col.id)}
+                                    >
+                                      <Trash2 size={12} color="#fff" />
+                                    </TouchableOpacity>
+                                  </View>
+                                )}
                               </View>
                             </View>
-                            <Text style={styles.listItemSub}>
-                              By: {col.collectedBy} • {col.collectionDate} {col.createdTime}
-                            </Text>
-                          </View>
+                          );
+                        })
+                      )}
+                    </View>
+                  </View>
+                )}
 
-                          <View style={{ alignItems: 'flex-end' }}>
-                            <Text style={[styles.listItemAmtCollected, { color: dayColor }]}>+{formatCurrency(col.collectedAmount)}</Text>
-                            {session.role === 'owner' && (
-                              <TouchableOpacity
-                                style={[styles.colDelBtn, { marginTop: 4 }]}
-                                onPress={() => handleDeleteCollection(col.id)}
-                              >
-                                <Trash2 size={12} color="#fff" />
-                              </TouchableOpacity>
-                            )}
-                          </View>
-                        </View>
-                      );
-                    })
-                  )}
-                </View>
+                {currentScreen === 'edit_collection' && (
+                  <View style={styles.sectionCard}>
+                    <View style={styles.backTitleRow}>
+                      <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
+                        <ArrowLeft size={18} color="#a855f7" />
+                      </TouchableOpacity>
+                      <Text style={styles.sectionTitle}>Edit Collection Entry</Text>
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Collected Amount (₹) *</Text>
+                      <TextInput
+                        style={styles.input}
+                        keyboardType="numeric"
+                        value={editColAmount}
+                        onChangeText={setEditColAmount}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Collection Date (YYYY-MM-DD) *</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={editColDate}
+                        onChangeText={setEditColDate}
+                      />
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.saveBtn}
+                      onPress={handleSaveCollectionEdit}
+                    >
+                      <Text style={styles.saveBtnText}>Update Payment</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             )}
 
@@ -1484,27 +1925,177 @@ export default function App() {
             {/* ============================================================== */}
             {activeTab === 'profile' && (
               <View style={styles.screenPadding}>
-                <Text style={styles.screenHeading}>Account Profile</Text>
+                {currentScreen === 'dashboard' && (
+                  <View>
+                    <Text style={styles.screenHeading}>Account Profile</Text>
 
-                <View style={styles.sectionCard}>
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>User Name:</Text>
-                    <Text style={styles.detailVal}>{session.name}</Text>
-                  </View>
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>Role:</Text>
-                    <Text style={[styles.detailVal, { color: '#10b981', fontWeight: 'bold' }]}>{session.role.toUpperCase()}</Text>
-                  </View>
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>Username:</Text>
-                    <Text style={styles.detailVal}>{session.username}</Text>
-                  </View>
-                </View>
+                    <View style={styles.sectionCard}>
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>User Name:</Text>
+                        <Text style={styles.detailVal}>{session.name}</Text>
+                      </View>
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Role:</Text>
+                        <Text style={[styles.detailVal, { color: '#10b981', fontWeight: 'bold' }]}>{session.role.toUpperCase()}</Text>
+                      </View>
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Username:</Text>
+                        <Text style={styles.detailVal}>{session.username}</Text>
+                      </View>
+                    </View>
 
-                <TouchableOpacity style={styles.logoutFullBtn} onPress={handleLogout}>
-                  <LogOut size={18} color="#ffffff" style={{ marginRight: 8 }} />
-                  <Text style={styles.logoutFullBtnText}>Logout Account</Text>
-                </TouchableOpacity>
+                    {/* Change Password Card */}
+                    <View style={styles.sectionCard}>
+                      <Text style={styles.sectionTitle}>Change Password</Text>
+
+                      <View style={styles.formGroup}>
+                        <Text style={styles.label}>Current Password *</Text>
+                        <TextInput
+                          style={styles.input}
+                          placeholder="Enter current password"
+                          placeholderTextColor="#64748b"
+                          secureTextEntry
+                          value={currentPassword}
+                          onChangeText={setCurrentPassword}
+                        />
+                      </View>
+
+                      <View style={styles.formGroup}>
+                        <Text style={styles.label}>New Password *</Text>
+                        <TextInput
+                          style={styles.input}
+                          placeholder="Enter new password"
+                          placeholderTextColor="#64748b"
+                          secureTextEntry
+                          value={newPassword}
+                          onChangeText={setNewPassword}
+                        />
+                      </View>
+
+                      <View style={styles.formGroup}>
+                        <Text style={styles.label}>Confirm New Password *</Text>
+                        <TextInput
+                          style={styles.input}
+                          placeholder="Confirm new password"
+                          placeholderTextColor="#64748b"
+                          secureTextEntry
+                          value={confirmPassword}
+                          onChangeText={setConfirmPassword}
+                        />
+                      </View>
+
+                      <TouchableOpacity
+                        style={styles.saveBtn}
+                        onPress={handleChangePassword}
+                      >
+                        <Text style={styles.saveBtnText}>Update Password</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {/* Owner-only Register Owner Button */}
+                    {session.role === 'owner' && (
+                      <TouchableOpacity
+                        style={[styles.primaryBtn, { backgroundColor: '#7e22ce', marginBottom: 16 }]}
+                        onPress={() => {
+                          setOwnerForm({
+                            name: '',
+                            phone: '',
+                            username: '',
+                            password: '',
+                            confirmPassword: ''
+                          });
+                          setCurrentScreen('add_owner');
+                        }}
+                      >
+                        <UserCheck size={18} color="#fff" style={{ marginRight: 8 }} />
+                        <Text style={styles.primaryBtnText}>Register New Owner Credentials</Text>
+                      </TouchableOpacity>
+                    )}
+
+                    <TouchableOpacity style={styles.logoutFullBtn} onPress={handleLogout}>
+                      <LogOut size={18} color="#ffffff" style={{ marginRight: 8 }} />
+                      <Text style={styles.logoutFullBtnText}>Logout Account</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {currentScreen === 'add_owner' && (
+                  <View style={styles.sectionCard}>
+                    <View style={styles.backTitleRow}>
+                      <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
+                        <ArrowLeft size={18} color="#a855f7" />
+                      </TouchableOpacity>
+                      <Text style={styles.sectionTitle}>Add New Owner</Text>
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Owner Full Name *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="e.g. Mariappan"
+                        placeholderTextColor="#64748b"
+                        value={ownerForm.name}
+                        onChangeText={(text) => setOwnerForm({ ...ownerForm, name: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Mobile Number *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="10-digit mobile"
+                        placeholderTextColor="#64748b"
+                        keyboardType="numeric"
+                        maxLength={10}
+                        value={ownerForm.phone}
+                        onChangeText={(text) => setOwnerForm({ ...ownerForm, phone: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>System Username *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Unique owner login ID"
+                        placeholderTextColor="#64748b"
+                        autoCapitalize="none"
+                        value={ownerForm.username}
+                        onChangeText={(text) => setOwnerForm({ ...ownerForm, username: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>System Password *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Password"
+                        placeholderTextColor="#64748b"
+                        secureTextEntry
+                        value={ownerForm.password}
+                        onChangeText={(text) => setOwnerForm({ ...ownerForm, password: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Confirm Password *</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Retype password"
+                        placeholderTextColor="#64748b"
+                        secureTextEntry
+                        value={ownerForm.confirmPassword}
+                        onChangeText={(text) => setOwnerForm({ ...ownerForm, confirmPassword: text })}
+                      />
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.saveBtn}
+                      onPress={handleSaveOwner}
+                    >
+                      <Text style={styles.saveBtnText}>Save Owner Credentials</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             )}
 
@@ -2140,5 +2731,29 @@ const styles = StyleSheet.create({
     backgroundColor: '#ef4444',
     borderRadius: 6,
     padding: 8
+  },
+  dayReportTabBtn: {
+    backgroundColor: '#3b0764',
+    borderRadius: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    flex: 1,
+    marginHorizontal: 2,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#7e22ce'
+  },
+  dayReportTabBtnActive: {
+    backgroundColor: '#a855f7',
+    borderColor: '#a855f7'
+  },
+  dayReportTabText: {
+    color: '#d8b4fe',
+    fontSize: 10,
+    fontWeight: 'bold',
+    textAlign: 'center'
+  },
+  dayReportTabTextActive: {
+    color: '#ffffff'
   }
 });

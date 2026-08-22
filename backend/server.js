@@ -65,6 +65,28 @@ const requireCollectorOrOwner = (req, res, next) => {
 
 const VALID_DAYS = ['thursday', 'friday', 'saturday', 'sunday', 'monday', 'tuesday'];
 
+const checkAndMarkBadDebtsForDay = async (day) => {
+  const today = new Date();
+  try {
+    const result = await db.query(`SELECT id, loandate, remainingamount FROM ${day}_customers WHERE status = 'Active'`);
+    for (const row of result.rows) {
+      const loanDateStr = row.loandate;
+      const remainingAmount = Number(row.remainingamount);
+      if (loanDateStr && remainingAmount > 0) {
+        const loanDate = new Date(loanDateStr);
+        const diffTime = today - loanDate;
+        const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+        if (diffDays >= 105) { // 15 weeks = 105 days
+          await db.query(`UPDATE ${day}_customers SET status = 'BadDebt' WHERE id = $1`, [row.id]);
+          console.log(`Auto-marked Customer ID ${row.id} in ${day}_customers as BadDebt.`);
+        }
+      }
+    }
+  } catch (err) {
+    console.error(`Error checking bad debts for ${day}:`, err.message);
+  }
+};
+
 // --- ENDPOINTS ---
 
 // 1. Login Endpoint
@@ -106,6 +128,9 @@ app.post('/api/login', async (req, res) => {
 // 2. Get Overall Customers across all 6 days (Owner Only)
 app.get('/api/customers/all/overall', authenticateToken, requireOwner, async (req, res) => {
   try {
+    for (const day of VALID_DAYS) {
+      await checkAndMarkBadDebtsForDay(day);
+    }
     let allRecords = [];
     for (const day of VALID_DAYS) {
       const result = await db.query(`SELECT * FROM ${day}_customers ORDER BY id DESC`);
@@ -133,6 +158,7 @@ app.get('/api/customers/:day', authenticateToken, requireCollectorOrOwner, async
   }
 
   try {
+    await checkAndMarkBadDebtsForDay(day);
     const result = await db.query(`SELECT * FROM ${day}_customers ORDER BY id DESC`);
     const rows = result.rows.map(row => ({
       ...row,
@@ -557,6 +583,35 @@ app.post('/api/collectors', authenticateToken, requireOwner, async (req, res) =>
     const user = result.rows[0];
 
     broadcast({ type: 'COLLECTOR_UPDATED', user });
+    res.status(201).json(user);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 12aa. Create Owner (Owner Only)
+app.post('/api/owners', authenticateToken, requireOwner, async (req, res) => {
+  const { name, phone, username, password } = req.body;
+  if (!name || !phone || !username || !password) {
+    return res.status(400).json({ error: 'All fields are required.' });
+  }
+
+  try {
+    const dupCheck = await db.query('SELECT COUNT(*) FROM weekly_users WHERE LOWER(username) = LOWER($1)', [username.trim()]);
+    if (parseInt(dupCheck.rows[0].count, 10) > 0) {
+      return res.status(400).json({ error: 'Username already taken.' });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const query = `
+      INSERT INTO weekly_users (name, role, username, password, phone, status)
+      VALUES ($1, 'owner', $2, $3, $4, 'Active')
+      RETURNING id, name, role, username, phone, status
+    `;
+    const result = await db.query(query, [name.trim(), username.trim(), hashedPassword, phone.trim()]);
+    const user = result.rows[0];
+
+    broadcast({ type: 'USER_CREATED', user });
     res.status(201).json(user);
   } catch (err) {
     res.status(500).json({ error: err.message });
