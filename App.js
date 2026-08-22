@@ -82,6 +82,15 @@ const getDayColor = (dayKey) => {
   return cfg ? cfg.color : '#10b981';
 };
 
+const getISTDateString = (d = new Date()) => {
+  const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
+  const istDate = new Date(utc + (3600000 * 5.5));
+  const yyyy = istDate.getFullYear();
+  const mm = String(istDate.getMonth() + 1).padStart(2, '0');
+  const dd = String(istDate.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+};
+
 export default function App() {
   // Session & Auth States
   const [session, setSession] = useState(null);
@@ -107,7 +116,7 @@ export default function App() {
   const [colSearchQuery, setColSearchQuery] = useState('');
   const [colSelectedCustomer, setColSelectedCustomer] = useState(null);
   const [colPaidAmount, setColPaidAmount] = useState('');
-  const [colDate, setColDate] = useState(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+  const [colDate, setColDate] = useState(getISTDateString());
   const [colSuggestions, setColSuggestions] = useState([]);
   const [showColSuggestions, setShowColSuggestions] = useState(false);
 
@@ -148,14 +157,14 @@ export default function App() {
   // Report States
   const [reportType, setReportType] = useState('collections'); // 'collections' or 'amount_given'
   const [reportPeriod, setReportPeriod] = useState('today'); // 'today', 'yesterday', 'weekly', 'custom'
-  const [reportStartDate, setReportStartDate] = useState(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
-  const [reportEndDate, setReportEndDate] = useState(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+  const [reportStartDate, setReportStartDate] = useState(getISTDateString());
+  const [reportEndDate, setReportEndDate] = useState(getISTDateString());
 
   // Customer Form
   const [custForm, setCustForm] = useState({
     name: '',
     loanAmount: '',
-    loanDate: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    loanDate: getISTDateString()
   });
 
   // UI / UX Feedback States
@@ -378,7 +387,7 @@ export default function App() {
         setCustForm({
           name: '',
           loanAmount: '',
-          loanDate: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+          loanDate: getISTDateString()
         });
         setCurrentScreen('dashboard');
         fetchBackendData();
@@ -428,7 +437,7 @@ export default function App() {
         setColSelectedCustomer(null);
         setColSearchQuery('');
         setColPaidAmount('');
-        setColDate(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+        setColDate(getISTDateString());
         setCurrentScreen('dashboard');
         fetchBackendData();
       } else {
@@ -811,19 +820,21 @@ export default function App() {
   };
 
   // Helper date logic
-  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const todayStr = getISTDateString();
   const yDate = new Date();
   yDate.setDate(yDate.getDate() - 1);
-  const yesterdayStr = yDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const yesterdayStr = getISTDateString(yDate);
 
   // Weekly Cycle Helper (Starts Thursday, ends Tuesday, refreshes Thursday)
-  const getMostRecentThursday = (fromDate = new Date()) => {
-    const date = new Date(fromDate.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-    const day = date.getDay(); // 0 is Sunday, 1 is Monday, ..., 4 is Thursday
+  const getMostRecentThursday = () => {
+    const d = new Date();
+    const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
+    const istDate = new Date(utc + (3600000 * 5.5));
+    const day = istDate.getDay(); // 0 is Sunday, 1 is Monday, ..., 4 is Thursday
     const daysToSubtract = (day >= 4) ? (day - 4) : (day + 3);
-    const resultDate = new Date(date);
-    resultDate.setDate(date.getDate() - daysToSubtract);
-    return resultDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const resultDate = new Date(istDate);
+    resultDate.setDate(istDate.getDate() - daysToSubtract);
+    return getISTDateString(resultDate);
   };
 
   const cycleStartDate = getMostRecentThursday();
@@ -843,19 +854,15 @@ export default function App() {
   const dayPaidCustomerIds = new Set(dayTodaysCollections.map(c => c.customerId));
   const dayUnpaidTodayCustomers = activeDayCustomers.filter(c => !dayPaidCustomerIds.has(c.id));
 
-  // Overall Owner calculations across all 6 days
-  const allWeeklyCustomersList = Object.keys(dayCustomers).flatMap(dayKey =>
-    (dayCustomers[dayKey] || []).map(c => ({ ...c, dayName: dayKey }))
-  );
-
-  const overallTotalOutstandingPending = allWeeklyCustomersList.reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
+  // Overall Owner calculations across all 6 days (calculated from overallCustomers state for robustness)
+  const overallTotalOutstandingPending = overallCustomers.reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
   const overallTodaysCollectedTotal = collections.filter(c => c.collectionDate === todayStr).reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
 
-  const overallTodaysIssuedLoanTotal = allWeeklyCustomersList
+  const overallTodaysIssuedLoanTotal = overallCustomers
     .filter(c => (c.loanDate || c.loandate) === todayStr)
     .reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
 
-  const weeklyCycleIssuedLoanTotal = allWeeklyCustomersList
+  const weeklyCycleIssuedLoanTotal = overallCustomers
     .filter(c => {
       const lDate = c.loanDate || c.loandate || '';
       return lDate >= cycleStartDate && lDate <= todayStr;
@@ -1055,7 +1062,7 @@ export default function App() {
                         setColSelectedCustomer(null);
                         setColSearchQuery('');
                         setColPaidAmount('');
-                        setColDate(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+                        setColDate(getISTDateString());
                         setCurrentScreen('add_collection');
                       }}
                     >
@@ -1069,7 +1076,7 @@ export default function App() {
                         setCustForm({
                           name: '',
                           loanAmount: '',
-                          loanDate: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+                          loanDate: getISTDateString()
                         });
                         setCurrentScreen('add_customer');
                       }}
