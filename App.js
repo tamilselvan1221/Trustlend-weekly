@@ -876,6 +876,33 @@ export default function App() {
     })
     .reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
 
+  // Last Week Thursday-Tuesday boundary logic
+  const cycleDateParts = cycleStartDate.split('-');
+  const cycleDateObj = new Date(
+    parseInt(cycleDateParts[0], 10),
+    parseInt(cycleDateParts[1], 10) - 1,
+    parseInt(cycleDateParts[2], 10),
+    12, 0, 0
+  );
+  const lastWeekThursday = getISTDateString(new Date(cycleDateObj.getTime() - 7 * 86400000));
+  const lastWeekTuesday = getISTDateString(new Date(cycleDateObj.getTime() - 2 * 86400000));
+
+  const filteredCollections = collections.filter(c => {
+    const colDateVal = c.collectionDate || '';
+    if (reportPeriod === 'today') {
+      return colDateVal === todayStr;
+    }
+    if (reportPeriod === 'this_week') {
+      return colDateVal >= cycleStartDate && colDateVal <= todayStr;
+    }
+    if (reportPeriod === 'last_week') {
+      return colDateVal >= lastWeekThursday && colDateVal <= lastWeekTuesday;
+    }
+    return true; // 'all'
+  });
+
+  const filteredCollectionsTotal = filteredCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+
   const filteredCollectors = users.filter(u =>
     (u.name || '').toLowerCase().includes(collectorSearch.toLowerCase()) ||
     (u.phone || '').includes(collectorSearch)
@@ -1826,21 +1853,62 @@ export default function App() {
                   <View>
                     <Text style={styles.screenHeading}>Collections Reports</Text>
 
+                    {/* Period Tabs */}
+                    <View style={[styles.reportSelectorTabs, { marginBottom: 12 }]}>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, reportPeriod === 'today' && styles.dayReportTabBtnActive]}
+                        onPress={() => setReportPeriod('today')}
+                      >
+                        <Text style={[styles.dayReportTabText, reportPeriod === 'today' && styles.dayReportTabTextActive]}>
+                          Today
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, reportPeriod === 'this_week' && styles.dayReportTabBtnActive]}
+                        onPress={() => setReportPeriod('this_week')}
+                      >
+                        <Text style={[styles.dayReportTabText, reportPeriod === 'this_week' && styles.dayReportTabTextActive]}>
+                          This Week
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, reportPeriod === 'last_week' && styles.dayReportTabBtnActive]}
+                        onPress={() => setReportPeriod('last_week')}
+                      >
+                        <Text style={[styles.dayReportTabText, reportPeriod === 'last_week' && styles.dayReportTabTextActive]}>
+                          Last Week
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, reportPeriod === 'all' && styles.dayReportTabBtnActive]}
+                        onPress={() => setReportPeriod('all')}
+                      >
+                        <Text style={[styles.dayReportTabText, reportPeriod === 'all' && styles.dayReportTabTextActive]}>
+                          All
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+
                     <View style={styles.sectionCard}>
                       <View style={styles.reportSummaryHeader}>
                         <View>
-                          <Text style={styles.sectionTitle}>Total Collections</Text>
-                          <Text style={styles.reportHeaderVal}>{formatCurrency(overallTodaysCollectedTotal)}</Text>
+                          <Text style={styles.sectionTitle}>
+                            {reportPeriod === 'today' && "Today's Collections"}
+                            {reportPeriod === 'this_week' && "This Week's Collections"}
+                            {reportPeriod === 'last_week' && "Last Week's Collections"}
+                            {reportPeriod === 'all' && "All Collections"}
+                          </Text>
+                          <Text style={styles.reportHeaderVal}>{formatCurrency(filteredCollectionsTotal)}</Text>
                         </View>
                       </View>
 
-                      {collections.length === 0 ? (
+                      {filteredCollections.length === 0 ? (
                         <View style={styles.emptyState}>
                           <Clock size={32} color="#64748b" />
-                          <Text style={styles.emptyStateText}>No collection logs recorded.</Text>
+                          <Text style={styles.emptyStateText}>No collection logs recorded for this period.</Text>
                         </View>
                       ) : (
-                        collections.map((col) => {
+                        filteredCollections.map((col) => {
                           const dayColor = getDayColor(col.dayName);
                           return (
                             <View key={col.id} style={styles.listItem}>
