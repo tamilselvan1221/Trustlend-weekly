@@ -69,12 +69,12 @@ const WS_URL = getWsUrl();
 
 // Day Configuration with Distinct Colors
 const DAYS_CONFIG = [
-  { key: 'thursday', label: 'Thursday', color: '#10b981', lightColor: 'rgba(16, 185, 129, 0.15)' },
-  { key: 'friday', label: 'Friday', color: '#f59e0b', lightColor: 'rgba(245, 158, 11, 0.15)' },
-  { key: 'saturday', label: 'Saturday', color: '#06b6d4', lightColor: 'rgba(6, 182, 212, 0.15)' },
-  { key: 'sunday', label: 'Sunday', color: '#f43f5e', lightColor: 'rgba(244, 63, 94, 0.15)' },
-  { key: 'monday', label: 'Monday', color: '#a855f7', lightColor: 'rgba(168, 85, 247, 0.15)' },
-  { key: 'tuesday', label: 'Tuesday', color: '#f97316', lightColor: 'rgba(249, 115, 22, 0.15)' }
+  { key: 'thursday', label: 'Theur', shortLabel: 'Thu', color: '#10b981', lightColor: 'rgba(16, 185, 129, 0.15)' },
+  { key: 'friday', label: 'Pargon', shortLabel: 'Fri', color: '#f59e0b', lightColor: 'rgba(245, 158, 11, 0.15)' },
+  { key: 'saturday', label: 'Yawat', shortLabel: 'Sat', color: '#06b6d4', lightColor: 'rgba(6, 182, 212, 0.15)' },
+  { key: 'sunday', label: 'Shiur', shortLabel: 'Sun', color: '#f43f5e', lightColor: 'rgba(244, 63, 94, 0.15)' },
+  { key: 'monday', label: 'Daund', shortLabel: 'Mon', color: '#a855f7', lightColor: 'rgba(168, 85, 247, 0.15)' },
+  { key: 'tuesday', label: 'Baramati', shortLabel: 'Tue', color: '#f97316', lightColor: 'rgba(249, 115, 22, 0.15)' }
 ];
 
 const getDayColor = (dayKey) => {
@@ -839,20 +839,48 @@ export default function App() {
 
   const cycleStartDate = getMostRecentThursday();
 
+  // Active Day Naming Helpers
+  const activeDayCfg = DAYS_CONFIG.find(d => d.key === selectedDay) || {};
+  const activeDayName = activeDayCfg.label || (selectedDay.charAt(0).toUpperCase() + selectedDay.slice(1));
+  const activeDayShort = activeDayCfg.shortLabel || selectedDay.slice(0, 3).toUpperCase();
+
+  // Get cycle date for a specific day key
+  const getCycleDateForDay = (dayKey) => {
+    const dayOrder = ['thursday', 'friday', 'saturday', 'sunday', 'monday', 'tuesday'];
+    const index = dayOrder.indexOf(dayKey.toLowerCase());
+    if (index === -1) return '';
+    const parts = cycleStartDate.split('-');
+    const d = new Date(
+      parseInt(parts[0], 10),
+      parseInt(parts[1], 10) - 1,
+      parseInt(parts[2], 10),
+      12, 0, 0
+    );
+    d.setDate(d.getDate() + index);
+    return getISTDateString(d);
+  };
+
+  const targetDayDate = getCycleDateForDay(selectedDay);
+
   // Calculate day-specific customer stats
   const activeDayCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'Active');
   const closedDayCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'Closed');
   const dayBadDebtCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'BadDebt');
 
   const dayTotalRemaining = (dayCustomers[selectedDay] || []).reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
-  const dayTodaysCollections = collections.filter(c => c.dayName === selectedDay && c.collectionDate === todayStr);
+  const dayTodaysCollections = collections.filter(c => c.dayName === selectedDay && c.collectionDate === targetDayDate);
   const dayTodaysCollectedTotal = dayTodaysCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
 
-  const dayTodaysIssuedLoans = (dayCustomers[selectedDay] || []).filter(c => (c.loanDate || c.loandate) === todayStr);
+  const dayTodaysIssuedLoans = (dayCustomers[selectedDay] || []).filter(c => (c.loanDate || c.loandate) === targetDayDate);
   const dayTodaysIssuedLoanTotal = dayTodaysIssuedLoans.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
 
   const dayPaidCustomerIds = new Set(dayTodaysCollections.map(c => c.customerId));
-  const dayUnpaidTodayCustomers = activeDayCustomers.filter(c => !dayPaidCustomerIds.has(c.id));
+  const dayUnpaidTodayCustomers = activeDayCustomers.filter(c => {
+    if (dayPaidCustomerIds.has(c.id)) return false;
+    const lDate = c.loanDate || c.loandate || '';
+    if (lDate >= targetDayDate) return false;
+    return true;
+  });
 
   // Overall Owner calculations across all 6 days (calculated from overallCustomers state for robustness)
   const overallTotalOutstandingPending = overallCustomers.reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
@@ -1026,7 +1054,7 @@ export default function App() {
                       >
                         <View style={styles.dayCardHeader}>
                           <View style={[styles.dayBadge, { backgroundColor: day.color }]}>
-                            <Text style={styles.dayBadgeText}>{day.label.slice(0, 3)}</Text>
+                            <Text style={styles.dayBadgeText}>{day.shortLabel}</Text>
                           </View>
                           <ChevronRight size={18} color="#94a3b8" />
                         </View>
@@ -1071,13 +1099,11 @@ export default function App() {
                 >
                   <ArrowLeft size={18} color="#a855f7" />
                   <Text style={styles.backLinkText}>Back to Schedule</Text>
-                </TouchableOpacity>
-
-                <View style={styles.dayBanner}>
+                </TouchableOpacity>                 <View style={styles.dayBanner}>
                   <View style={[styles.dayBannerBadge, { backgroundColor: getDayColor(selectedDay) }]}>
-                    <Text style={styles.dayBannerBadgeText}>{selectedDay.toUpperCase()}</Text>
+                    <Text style={styles.dayBannerBadgeText}>{activeDayShort.toUpperCase()}</Text>
                   </View>
-                  <Text style={styles.dayBannerTitle}>{selectedDay.charAt(0).toUpperCase() + selectedDay.slice(1)} Collections</Text>
+                  <Text style={styles.dayBannerTitle}>{activeDayName} Collections</Text>
                 </View>
 
                 {/* Day Action Buttons (Now at top) */}
@@ -1109,7 +1135,7 @@ export default function App() {
                       }}
                     >
                       <Plus size={18} color="#fff" />
-                      <Text style={styles.actionBtnText}>Add New Customer ({selectedDay.toUpperCase()})</Text>
+                      <Text style={styles.actionBtnText}>Add New Customer ({activeDayName.toUpperCase()})</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -1121,7 +1147,7 @@ export default function App() {
                       <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
                         <ArrowLeft size={18} color="#a855f7" />
                       </TouchableOpacity>
-                      <Text style={styles.sectionTitle}>Add Customer for {selectedDay.toUpperCase()}</Text>
+                      <Text style={styles.sectionTitle}>Add Customer for {activeDayName.toUpperCase()}</Text>
                     </View>
 
                     <View style={styles.formGroup}>
@@ -1180,7 +1206,7 @@ export default function App() {
                       <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
                         <ArrowLeft size={18} color="#a855f7" />
                       </TouchableOpacity>
-                      <Text style={styles.sectionTitle}>Edit Customer for {selectedDay.toUpperCase()}</Text>
+                      <Text style={styles.sectionTitle}>Edit Customer for {activeDayName.toUpperCase()}</Text>
                     </View>
 
                     <View style={styles.formGroup}>
@@ -1230,7 +1256,7 @@ export default function App() {
                       <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={styles.backBtn}>
                         <ArrowLeft size={18} color="#a855f7" />
                       </TouchableOpacity>
-                      <Text style={styles.sectionTitle}>Record Collection ({selectedDay.toUpperCase()})</Text>
+                      <Text style={styles.sectionTitle}>Record Collection ({activeDayName.toUpperCase()})</Text>
                     </View>
 
                     <View style={styles.formGroup}>
@@ -1394,22 +1420,22 @@ export default function App() {
                   let emptyMsg = '';
                   if (dayCustViewFilter === 'active') {
                     targetList = activeDayCustomers;
-                    emptyMsg = `No active customers registered for ${selectedDay}.`;
+                    emptyMsg = `No active customers registered for ${activeDayName}.`;
                   } else if (dayCustViewFilter === 'unpaid_today') {
                     targetList = dayUnpaidTodayCustomers;
-                    emptyMsg = `All customers paid today for ${selectedDay}.`;
+                    emptyMsg = `All customers paid today for ${activeDayName}.`;
                   } else if (dayCustViewFilter === 'baddebt') {
                     targetList = dayBadDebtCustomers;
-                    emptyMsg = `No bad debt customers for ${selectedDay}.`;
+                    emptyMsg = `No bad debt customers for ${activeDayName}.`;
                   } else if (dayCustViewFilter === 'closed') {
                     targetList = closedDayCustomers;
-                    emptyMsg = `No closed customer records for ${selectedDay}.`;
+                    emptyMsg = `No closed customer records for ${activeDayName}.`;
                   }
 
                   return (
                     <View style={[styles.sectionCard, { marginTop: 8 }]}>
                       <Text style={styles.cardHeader}>
-                        {selectedDay.toUpperCase()} - {dayCustViewFilter.replace('_', ' ').toUpperCase()} ({targetList.length})
+                        {activeDayName.toUpperCase()} - {dayCustViewFilter.replace('_', ' ').toUpperCase()} ({targetList.length})
                       </Text>
 
                       {targetList.length === 0 ? (
@@ -1880,6 +1906,14 @@ export default function App() {
                         </Text>
                       </TouchableOpacity>
                       <TouchableOpacity
+                        style={[styles.dayReportTabBtn, reportPeriod === 'custom' && styles.dayReportTabBtnActive]}
+                        onPress={() => setReportPeriod('custom')}
+                      >
+                        <Text style={[styles.dayReportTabText, reportPeriod === 'custom' && styles.dayReportTabTextActive]}>
+                          Customize
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
                         style={[styles.dayReportTabBtn, reportPeriod === 'all' && styles.dayReportTabBtnActive]}
                         onPress={() => setReportPeriod('all')}
                       >
@@ -1889,6 +1923,32 @@ export default function App() {
                       </TouchableOpacity>
                     </View>
 
+                    {/* Custom Date Filters */}
+                    {reportPeriod === 'custom' && (
+                      <View style={[styles.sectionCard, { marginBottom: 12 }]}>
+                        <View style={styles.formGroup}>
+                          <Text style={styles.label}>Start Date (YYYY-MM-DD) *</Text>
+                          <TextInput
+                            style={styles.input}
+                            value={reportStartDate}
+                            onChangeText={setReportStartDate}
+                            placeholder="YYYY-MM-DD"
+                            placeholderTextColor="#64748b"
+                          />
+                        </View>
+                        <View style={styles.formGroup}>
+                          <Text style={styles.label}>End Date (YYYY-MM-DD) *</Text>
+                          <TextInput
+                            style={styles.input}
+                            value={reportEndDate}
+                            onChangeText={setReportEndDate}
+                            placeholder="YYYY-MM-DD"
+                            placeholderTextColor="#64748b"
+                          />
+                        </View>
+                      </View>
+                    )}
+
                     <View style={styles.sectionCard}>
                       <View style={styles.reportSummaryHeader}>
                         <View>
@@ -1896,6 +1956,7 @@ export default function App() {
                             {reportPeriod === 'today' && "Today's Collections"}
                             {reportPeriod === 'this_week' && "This Week's Collections"}
                             {reportPeriod === 'last_week' && "Last Week's Collections"}
+                            {reportPeriod === 'custom' && "Customized Collections"}
                             {reportPeriod === 'all' && "All Collections"}
                           </Text>
                           <Text style={styles.reportHeaderVal}>{formatCurrency(filteredCollectionsTotal)}</Text>
