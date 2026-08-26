@@ -840,16 +840,19 @@ export default function App() {
   const cycleStartDate = getMostRecentThursday();
 
   // Active Day Naming Helpers
-  const activeDayCfg = DAYS_CONFIG.find(d => d.key === selectedDay) || {};
-  const activeDayName = activeDayCfg.label || (selectedDay.charAt(0).toUpperCase() + selectedDay.slice(1));
-  const activeDayShort = activeDayCfg.shortLabel || selectedDay.slice(0, 3).toUpperCase();
+  const activeDayCfg = selectedDay ? (DAYS_CONFIG.find(d => d.key === selectedDay.toLowerCase()) || {}) : {};
+  const activeDayName = activeDayCfg.label || (selectedDay ? (selectedDay.charAt(0).toUpperCase() + selectedDay.slice(1)) : '');
+  const activeDayShort = activeDayCfg.shortLabel || (selectedDay ? selectedDay.slice(0, 3).toUpperCase() : '');
 
   // Get cycle date for a specific day key
   const getCycleDateForDay = (dayKey) => {
+    if (!dayKey) return '';
     const dayOrder = ['thursday', 'friday', 'saturday', 'sunday', 'monday', 'tuesday'];
     const index = dayOrder.indexOf(dayKey.toLowerCase());
     if (index === -1) return '';
+    if (!cycleStartDate) return '';
     const parts = cycleStartDate.split('-');
+    if (parts.length < 3) return '';
     const d = new Date(
       parseInt(parts[0], 10),
       parseInt(parts[1], 10) - 1,
@@ -863,16 +866,16 @@ export default function App() {
   const targetDayDate = getCycleDateForDay(selectedDay);
 
   // Calculate day-specific customer stats
-  const activeDayCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'Active');
-  const closedDayCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'Closed');
-  const dayBadDebtCustomers = (dayCustomers[selectedDay] || []).filter(c => c.status === 'BadDebt');
+  const activeDayCustomers = ((dayCustomers || {})[selectedDay] || []).filter(c => c && c.status === 'Active');
+  const closedDayCustomers = ((dayCustomers || {})[selectedDay] || []).filter(c => c && c.status === 'Closed');
+  const dayBadDebtCustomers = ((dayCustomers || {})[selectedDay] || []).filter(c => c && c.status === 'BadDebt');
 
-  const dayTotalRemaining = (dayCustomers[selectedDay] || []).reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
-  const dayTodaysCollections = collections.filter(c => c.dayName === selectedDay && c.collectionDate === targetDayDate);
-  const dayTodaysCollectedTotal = dayTodaysCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+  const dayTotalRemaining = ((dayCustomers || {})[selectedDay] || []).reduce((sum, c) => sum + Number((c && c.remainingAmount) || 0), 0);
+  const dayTodaysCollections = collections.filter(c => c && c.dayName === selectedDay && c.collectionDate === targetDayDate);
+  const dayTodaysCollectedTotal = dayTodaysCollections.reduce((sum, c) => sum + Number((c && c.collectedAmount) || 0), 0);
 
-  const dayTodaysIssuedLoans = (dayCustomers[selectedDay] || []).filter(c => (c.loanDate || c.loandate) === targetDayDate);
-  const dayTodaysIssuedLoanTotal = dayTodaysIssuedLoans.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
+  const dayTodaysIssuedLoans = ((dayCustomers || {})[selectedDay] || []).filter(c => c && (c.loanDate || c.loandate) === targetDayDate);
+  const dayTodaysIssuedLoanTotal = dayTodaysIssuedLoans.reduce((sum, c) => sum + Number((c && c.loanAmount) || 0), 0);
 
   const dayPaidCustomerIds = new Set(dayTodaysCollections.map(c => c.customerId));
   const dayUnpaidTodayCustomers = activeDayCustomers.filter(c => {
@@ -937,7 +940,7 @@ export default function App() {
   );
 
   // Currently selected customer details
-  const selectedCustomer = (dayCustomers[selectedDay] || []).find(c => c.id === selectedCustomerId);
+  const selectedCustomer = ((dayCustomers || {})[selectedDay] || []).find(c => c && c.id === selectedCustomerId);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -1041,7 +1044,11 @@ export default function App() {
                 {/* DAYS CARDS GRID */}
                 <View style={styles.daysGrid}>
                   {DAYS_CONFIG.map((day) => {
-                    const count = (dayCustomers[day.key] || []).filter(c => c.status === 'Active').length;
+                    const count = ((dayCustomers || {})[day.key] || []).filter(c => c.status === 'Active').length;
+                    const dayCycleDate = getCycleDateForDay(day.key);
+                    const dayCycleLoans = ((dayCustomers || {})[day.key] || []).filter(c => (c.loanDate || c.loandate) === dayCycleDate);
+                    const dayCycleLoanTotal = dayCycleLoans.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
+
                     return (
                       <TouchableOpacity
                         key={day.key}
@@ -1061,6 +1068,9 @@ export default function App() {
 
                         <Text style={styles.dayCardTitle}>{day.label}</Text>
                         <Text style={styles.dayCardSub}>{count} Active Customer(s)</Text>
+                        <Text style={[styles.dayCardSub, { marginTop: 2, color: day.color, fontWeight: '500' }]}>
+                          Given: {formatCurrency(dayCycleLoanTotal)}
+                        </Text>
                       </TouchableOpacity>
                     );
                   })}
@@ -1099,7 +1109,9 @@ export default function App() {
                 >
                   <ArrowLeft size={18} color="#a855f7" />
                   <Text style={styles.backLinkText}>Back to Schedule</Text>
-                </TouchableOpacity>                 <View style={styles.dayBanner}>
+                </TouchableOpacity>
+
+                <View style={styles.dayBanner}>
                   <View style={[styles.dayBannerBadge, { backgroundColor: getDayColor(selectedDay) }]}>
                     <Text style={styles.dayBannerBadgeText}>{activeDayShort.toUpperCase()}</Text>
                   </View>
