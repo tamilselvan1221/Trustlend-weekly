@@ -70,9 +70,9 @@ const WS_URL = getWsUrl();
 // Day Configuration with Distinct Colors
 const DAYS_CONFIG = [
   { key: 'thursday', label: 'Theur', shortLabel: 'Thu', color: '#10b981', lightColor: 'rgba(16, 185, 129, 0.15)' },
-  { key: 'friday', label: 'Pargon', shortLabel: 'Fri', color: '#f59e0b', lightColor: 'rgba(245, 158, 11, 0.15)' },
+  { key: 'friday', label: 'Pargoan', shortLabel: 'Fri', color: '#f59e0b', lightColor: 'rgba(245, 158, 11, 0.15)' },
   { key: 'saturday', label: 'Yawat', shortLabel: 'Sat', color: '#06b6d4', lightColor: 'rgba(6, 182, 212, 0.15)' },
-  { key: 'sunday', label: 'Shiur', shortLabel: 'Sun', color: '#f43f5e', lightColor: 'rgba(244, 63, 94, 0.15)' },
+  { key: 'sunday', label: 'Shirur', shortLabel: 'Sun', color: '#f43f5e', lightColor: 'rgba(244, 63, 94, 0.15)' },
   { key: 'monday', label: 'Daund', shortLabel: 'Mon', color: '#a855f7', lightColor: 'rgba(168, 85, 247, 0.15)' },
   { key: 'tuesday', label: 'Baramati', shortLabel: 'Tue', color: '#f97316', lightColor: 'rgba(249, 115, 22, 0.15)' }
 ];
@@ -172,7 +172,16 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState(null);
   const [isOnline, setIsOnline] = useState(true);
 
+  // History Modal State & Input Focus Ref
+  const [historyModalVisible, setHistoryModalVisible] = useState(false);
+  const [historyCustomer, setHistoryCustomer] = useState(null);
+  const colAmountInputRef = useRef(null);
   const wsRef = useRef(null);
+
+  const openCustomerHistory = (cust) => {
+    setHistoryCustomer(cust);
+    setHistoryModalVisible(true);
+  };
 
   // Format currency in Indian Rupees
   const formatCurrency = (amt) => {
@@ -885,6 +894,12 @@ export default function App() {
     return true;
   });
 
+  const dayNewCustomers = activeDayCustomers.filter(c => {
+    const lDate = c.loanDate || c.loandate || '';
+    return lDate >= cycleStartDate;
+  });
+  const dayPaidCustomers = activeDayCustomers.filter(c => dayPaidCustomerIds.has(c.id));
+
   // Overall Owner calculations across all 6 days (calculated from overallCustomers state for robustness)
   const overallTotalOutstandingPending = overallCustomers.reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
   const overallTodaysCollectedTotal = collections.filter(c => c.collectionDate === todayStr).reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
@@ -929,10 +944,129 @@ export default function App() {
     if (reportPeriod === 'last_week') {
       return colDateVal >= lastWeekThursday && colDateVal <= lastWeekTuesday;
     }
+    if (reportPeriod === 'custom') {
+      return colDateVal >= reportStartDate && colDateVal <= reportEndDate;
+    }
     return true; // 'all'
   });
 
   const filteredCollectionsTotal = filteredCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+
+  // PDF Export for Collections Report
+  const exportReportToPDF = async () => {
+    try {
+      if (!filteredCollections || filteredCollections.length === 0) {
+        triggerToast('No collection records to export.', 'info');
+        return;
+      }
+
+      const periodTitle = 
+        reportPeriod === 'today' ? "Today's Collections" :
+        reportPeriod === 'this_week' ? "This Week's Collections (Thu-Tue)" :
+        reportPeriod === 'last_week' ? "Last Week's Collections (Thu-Tue)" :
+        reportPeriod === 'custom' ? `Custom Period (${reportStartDate} to ${reportEndDate})` :
+        "All Collections";
+
+      const htmlContent = `
+        <html>
+          <head>
+            <style>
+              body { font-family: 'Helvetica Neue', Arial, sans-serif; padding: 30px; color: #0f172a; }
+              .header { text-align: center; border-bottom: 2px solid #a855f7; padding-bottom: 20px; margin-bottom: 25px; }
+              h1 { color: #6b21a8; margin: 0; font-size: 26px; }
+              .sub-title { font-size: 13px; color: #64748b; margin-top: 4px; }
+              .meta-row { display: flex; justify-content: space-between; font-size: 12px; color: #64748b; margin-top: 15px; background-color: #f8fafc; padding: 10px; border-radius: 6px; }
+              .stats-container { display: flex; justify-content: space-between; margin-bottom: 25px; margin-top: 20px; }
+              .stat-box { border: 1px solid #e2e8f0; border-radius: 8px; padding: 15px; width: 45%; background-color: #faf5ff; }
+              .stat-title { font-size: 11px; text-transform: uppercase; color: #7e22ce; margin: 0 0 5px 0; font-weight: bold; }
+              .stat-val { font-size: 22px; font-weight: bold; color: #3b0764; margin: 0; }
+              table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+              th, td { border: 1px solid #e2e8f0; padding: 10px 12px; text-align: left; font-size: 12px; }
+              th { background-color: #f3e8ff; color: #581c87; font-weight: bold; text-transform: uppercase; font-size: 10px; }
+              tr:nth-child(even) { background-color: #f8fafc; }
+              .day-badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; color: #fff; background-color: #a855f7; text-transform: uppercase; }
+              .footer { text-align: center; font-size: 10px; color: #94a3b8; margin-top: 40px; border-top: 1px solid #e2e8f0; padding-top: 15px; }
+            </style>
+          </head>
+          <body>
+            <div class="header">
+              <h1>TrustLend Weekly Collections Ledger</h1>
+              <div class="sub-title">Weekly Collection Statement Report</div>
+              <div class="meta-row">
+                <span><b>Report Filter:</b> ${periodTitle}</span>
+                <span><b>Generated:</b> ${new Date().toLocaleString()}</span>
+              </div>
+            </div>
+            <div class="stats-container">
+              <div class="stat-box">
+                <p class="stat-title">Total Collected Amount</p>
+                <p class="stat-val">${formatCurrency(filteredCollectionsTotal)}</p>
+              </div>
+              <div class="stat-box">
+                <p class="stat-title">Total Records Count</p>
+                <p class="stat-val">${filteredCollections.length} Entries</p>
+              </div>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Customer Name</th>
+                  <th>Location / Day</th>
+                  <th>Amount Collected</th>
+                  <th>Collected By</th>
+                  <th>Date Recorded</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filteredCollections.map(col => {
+                  const dayCfg = DAYS_CONFIG.find(d => d.key === col.dayName?.toLowerCase()) || {};
+                  const locName = dayCfg.label || col.dayName || '';
+                  return `
+                    <tr>
+                      <td><b>${col.customerName}</b></td>
+                      <td><span class="day-badge">${locName}</span></td>
+                      <td><b style="color: #15803d;">₹${Number(col.collectedAmount || 0).toLocaleString('en-IN')}</b></td>
+                      <td>${col.collectedBy || 'Collector'}</td>
+                      <td>${col.collectionDate} ${col.createdTime || ''}</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+            <div class="footer">
+              TrustLend Weekly Money Lending System • Standalone Ledger Statement Report
+            </div>
+          </body>
+        </html>
+      `;
+      const { uri } = await Print.printToFileAsync({ html: htmlContent });
+      await Sharing.shareAsync(uri);
+    } catch (e) {
+      triggerToast('Error generating PDF collection report.', 'error');
+    }
+  };
+
+  // Excel CSV Export for Collections Report
+  const exportReportToExcel = async () => {
+    try {
+      if (!filteredCollections || filteredCollections.length === 0) {
+        triggerToast('No collection records to export.', 'info');
+        return;
+      }
+
+      let csvContent = 'Customer Name,Location/Day,Collected Amount (INR),Collected By,Collection Date,Created Time\n';
+      filteredCollections.forEach(col => {
+        const dayCfg = DAYS_CONFIG.find(d => d.key === col.dayName?.toLowerCase()) || {};
+        const locName = dayCfg.label || col.dayName || '';
+        csvContent += `"${col.customerName}","${locName}",${col.collectedAmount},"${col.collectedBy}","${col.collectionDate}","${col.createdTime || ''}"\n`;
+      });
+      const fileUri = `${FileSystem.documentDirectory}TrustLend_Weekly_Report_${Date.now()}.csv`;
+      await FileSystem.writeAsStringAsync(fileUri, csvContent, { encoding: FileSystem.EncodingType.UTF8 });
+      await Sharing.shareAsync(fileUri);
+    } catch (e) {
+      triggerToast('Error generating Excel CSV report.', 'error');
+    }
+  };
 
   const filteredCollectors = users.filter(u =>
     (u.name || '').toLowerCase().includes(collectorSearch.toLowerCase()) ||
@@ -1048,6 +1182,8 @@ export default function App() {
                     const dayCycleDate = getCycleDateForDay(day.key);
                     const dayCycleLoans = ((dayCustomers || {})[day.key] || []).filter(c => (c.loanDate || c.loandate) === dayCycleDate);
                     const dayCycleLoanTotal = dayCycleLoans.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
+                    const dayCycleCollections = (collections || []).filter(c => c && c.dayName === day.key && c.collectionDate === dayCycleDate);
+                    const dayCycleCollectedTotal = dayCycleCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
 
                     return (
                       <TouchableOpacity
@@ -1070,6 +1206,9 @@ export default function App() {
                         <Text style={styles.dayCardSub}>{count} Active Customer(s)</Text>
                         <Text style={[styles.dayCardSub, { marginTop: 2, color: day.color, fontWeight: '500' }]}>
                           Given: {formatCurrency(dayCycleLoanTotal)}
+                        </Text>
+                        <Text style={[styles.dayCardSub, { marginTop: 2, color: '#10b981', fontWeight: '500' }]}>
+                          Collected: {formatCurrency(dayCycleCollectedTotal)}
                         </Text>
                       </TouchableOpacity>
                     );
@@ -1295,6 +1434,7 @@ export default function App() {
                                 setColSearchQuery(cust.name);
                                 setColSuggestions([]);
                                 setShowColSuggestions(false);
+                                setTimeout(() => colAmountInputRef.current?.focus(), 100);
                               }}
                             >
                               <Text style={styles.suggestionName}>{cust.name}</Text>
@@ -1323,6 +1463,7 @@ export default function App() {
                     <View style={styles.formGroup}>
                       <Text style={styles.label}>Paid Amount (₹) *</Text>
                       <TextInput
+                        ref={colAmountInputRef}
                         style={styles.input}
                         placeholder="e.g. 500"
                         placeholderTextColor="#64748b"
@@ -1390,40 +1531,58 @@ export default function App() {
 
                 {/* Day Customer List Sub-Tabs */}
                 {currentScreen === 'dashboard' && (
-                  <View style={styles.reportSelectorTabs}>
-                    <TouchableOpacity
-                      style={[styles.dayReportTabBtn, dayCustViewFilter === 'active' && styles.dayReportTabBtnActive]}
-                      onPress={() => setDayCustViewFilter('active')}
-                    >
-                      <Text style={[styles.dayReportTabText, dayCustViewFilter === 'active' && styles.dayReportTabTextActive]}>
-                        Active ({activeDayCustomers.length})
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.dayReportTabBtn, dayCustViewFilter === 'unpaid_today' && styles.dayReportTabBtnActive]}
-                      onPress={() => setDayCustViewFilter('unpaid_today')}
-                    >
-                      <Text style={[styles.dayReportTabText, dayCustViewFilter === 'unpaid_today' && styles.dayReportTabTextActive]}>
-                        Unpaid ({dayUnpaidTodayCustomers.length})
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.dayReportTabBtn, dayCustViewFilter === 'baddebt' && styles.dayReportTabBtnActive]}
-                      onPress={() => setDayCustViewFilter('baddebt')}
-                    >
-                      <Text style={[styles.dayReportTabText, dayCustViewFilter === 'baddebt' && styles.dayReportTabTextActive]}>
-                        Bad Debt ({dayBadDebtCustomers.length})
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.dayReportTabBtn, dayCustViewFilter === 'closed' && styles.dayReportTabBtnActive]}
-                      onPress={() => setDayCustViewFilter('closed')}
-                    >
-                      <Text style={[styles.dayReportTabText, dayCustViewFilter === 'closed' && styles.dayReportTabTextActive]}>
-                        Closed ({closedDayCustomers.length})
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+                    <View style={styles.reportSelectorTabs}>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, dayCustViewFilter === 'active' && styles.dayReportTabBtnActive, { paddingHorizontal: 12 }]}
+                        onPress={() => setDayCustViewFilter('active')}
+                      >
+                        <Text style={[styles.dayReportTabText, dayCustViewFilter === 'active' && styles.dayReportTabTextActive]}>
+                          Active ({activeDayCustomers.length})
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, dayCustViewFilter === 'new' && styles.dayReportTabBtnActive, { paddingHorizontal: 12 }]}
+                        onPress={() => setDayCustViewFilter('new')}
+                      >
+                        <Text style={[styles.dayReportTabText, dayCustViewFilter === 'new' && styles.dayReportTabTextActive]}>
+                          New ({dayNewCustomers.length})
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, dayCustViewFilter === 'paid' && styles.dayReportTabBtnActive, { paddingHorizontal: 12 }]}
+                        onPress={() => setDayCustViewFilter('paid')}
+                      >
+                        <Text style={[styles.dayReportTabText, dayCustViewFilter === 'paid' && styles.dayReportTabTextActive]}>
+                          Paid ({dayPaidCustomers.length})
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, dayCustViewFilter === 'unpaid_today' && styles.dayReportTabBtnActive, { paddingHorizontal: 12 }]}
+                        onPress={() => setDayCustViewFilter('unpaid_today')}
+                      >
+                        <Text style={[styles.dayReportTabText, dayCustViewFilter === 'unpaid_today' && styles.dayReportTabTextActive]}>
+                          Unpaid ({dayUnpaidTodayCustomers.length})
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, dayCustViewFilter === 'baddebt' && styles.dayReportTabBtnActive, { paddingHorizontal: 12 }]}
+                        onPress={() => setDayCustViewFilter('baddebt')}
+                      >
+                        <Text style={[styles.dayReportTabText, dayCustViewFilter === 'baddebt' && styles.dayReportTabTextActive]}>
+                          Bad Debt ({dayBadDebtCustomers.length})
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.dayReportTabBtn, dayCustViewFilter === 'closed' && styles.dayReportTabBtnActive, { paddingHorizontal: 12 }]}
+                        onPress={() => setDayCustViewFilter('closed')}
+                      >
+                        <Text style={[styles.dayReportTabText, dayCustViewFilter === 'closed' && styles.dayReportTabTextActive]}>
+                          Closed ({closedDayCustomers.length})
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </ScrollView>
                 )}
 
                 {/* Day Customer List (Tab Filtered) */}
@@ -1433,6 +1592,12 @@ export default function App() {
                   if (dayCustViewFilter === 'active') {
                     targetList = activeDayCustomers;
                     emptyMsg = `No active customers registered for ${activeDayName}.`;
+                  } else if (dayCustViewFilter === 'new') {
+                    targetList = dayNewCustomers;
+                    emptyMsg = `No new customers added this week for ${activeDayName}.`;
+                  } else if (dayCustViewFilter === 'paid') {
+                    targetList = dayPaidCustomers;
+                    emptyMsg = `No customers have paid this week for ${activeDayName}.`;
                   } else if (dayCustViewFilter === 'unpaid_today') {
                     targetList = dayUnpaidTodayCustomers;
                     emptyMsg = `All customers paid today for ${activeDayName}.`;
@@ -1458,15 +1623,30 @@ export default function App() {
                       ) : (
                         targetList.map((cust) => {
                           const isPaidToday = dayPaidCustomerIds.has(cust.id);
+                          const custWeeklyCollections = (collections || []).filter(c => 
+                            c && (c.customerId === cust.id || (c.customerName && cust.name && c.customerName.toLowerCase() === cust.name.toLowerCase())) &&
+                            c.collectionDate >= cycleStartDate
+                          );
+                          const weeklyCustPaid = custWeeklyCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+                          const totalCustPaid = Number(cust.paidAmount || (Number(cust.loanAmount || 0) - Number(cust.remainingAmount || 0)));
+
                           return (
-                            <View key={cust.id} style={styles.listItem}>
+                            <TouchableOpacity
+                              key={cust.id}
+                              style={styles.listItem}
+                              onPress={() => openCustomerHistory(cust)}
+                              activeOpacity={0.7}
+                            >
                               <View style={{ flex: 1 }}>
                                 <Text style={[styles.listItemTitle, { color: getDayColor(selectedDay) }]}>{cust.name}</Text>
                                 <Text style={styles.listItemSub}>
-                                  Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Loan: {formatCurrency(cust.loanAmount)}
+                                  Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Total Loan: {formatCurrency(cust.loanAmount)}
                                 </Text>
-                                <Text style={[styles.listItemSub, isPaidToday ? { color: '#10b981' } : { color: '#ef4444' }]}>
-                                  {isPaidToday ? '✓ Paid Today' : '✗ Not Paid Today'} • Remaining: {formatCurrency(cust.remainingAmount)}
+                                <Text style={[styles.listItemSub, { color: '#a855f7', fontWeight: 'bold', marginTop: 1 }]}>
+                                  Week Paid: {formatCurrency(weeklyCustPaid)} • Total Paid: {formatCurrency(totalCustPaid)}
+                                </Text>
+                                <Text style={[styles.listItemSub, isPaidToday ? { color: '#10b981' } : { color: '#ef4444' }, { marginTop: 1 }]}>
+                                  {isPaidToday ? '✓ Paid This Week' : '✗ Not Paid This Week'} • Remaining: {formatCurrency(cust.remainingAmount)}
                                 </Text>
                               </View>
 
@@ -1488,7 +1668,7 @@ export default function App() {
                                   </TouchableOpacity>
                                 )}
                               </View>
-                            </View>
+                            </TouchableOpacity>
                           );
                         })
                       )}
@@ -1963,7 +2143,7 @@ export default function App() {
 
                     <View style={styles.sectionCard}>
                       <View style={styles.reportSummaryHeader}>
-                        <View>
+                        <View style={{ flex: 1 }}>
                           <Text style={styles.sectionTitle}>
                             {reportPeriod === 'today' && "Today's Collections"}
                             {reportPeriod === 'this_week' && "This Week's Collections"}
@@ -1973,6 +2153,27 @@ export default function App() {
                           </Text>
                           <Text style={styles.reportHeaderVal}>{formatCurrency(filteredCollectionsTotal)}</Text>
                         </View>
+
+                        {/* Export PDF and Excel Buttons */}
+                        {filteredCollections.length > 0 && (
+                          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <TouchableOpacity
+                              style={[styles.actionPdfBtn, { backgroundColor: '#ef4444', marginRight: 8 }]}
+                              onPress={exportReportToPDF}
+                            >
+                              <FileText size={15} color="#fff" />
+                              <Text style={styles.actionPdfBtnText}>PDF</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={[styles.actionPdfBtn, { backgroundColor: '#10b981' }]}
+                              onPress={exportReportToExcel}
+                            >
+                              <Share2 size={15} color="#fff" />
+                              <Text style={styles.actionPdfBtnText}>Excel</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
                       </View>
 
                       {filteredCollections.length === 0 ? (
@@ -2295,6 +2496,89 @@ export default function App() {
               <Text style={[styles.navText, activeTab === 'profile' && styles.navTextActive]}>Profile</Text>
             </TouchableOpacity>
           </View>
+
+          {/* Customer Payment History Modal */}
+          <Modal
+            visible={historyModalVisible}
+            animationType="slide"
+            transparent={true}
+            onRequestClose={() => setHistoryModalVisible(false)}
+          >
+            <View style={styles.modalOverlay}>
+              <View style={styles.modalContent}>
+                <View style={styles.modalHeader}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.modalTitle}>{historyCustomer?.name || 'Customer'}</Text>
+                    <Text style={styles.modalSub}>
+                      {DAYS_CONFIG.find(d => d.key === (historyCustomer?.dayName || selectedDay)?.toLowerCase())?.label || historyCustomer?.dayName || selectedDay} Collections
+                    </Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setHistoryModalVisible(false)} style={styles.modalCloseBtn}>
+                    <X size={20} color="#94a3b8" />
+                  </TouchableOpacity>
+                </View>
+
+                {historyCustomer && (() => {
+                  const custLogs = (collections || []).filter(c => 
+                    c && (c.customerId === historyCustomer.id || (c.customerName && historyCustomer.name && c.customerName.toLowerCase() === historyCustomer.name.toLowerCase()))
+                  );
+                  const hWeeklyPaid = custLogs
+                    .filter(c => c && c.collectionDate >= cycleStartDate)
+                    .reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+                  const hTotalPaid = Number(historyCustomer.paidAmount || (Number(historyCustomer.loanAmount || 0) - Number(historyCustomer.remainingAmount || 0)));
+
+                  return (
+                    <ScrollView style={{ maxHeight: 450 }} keyboardShouldPersistTaps="handled">
+                      {/* Customer Loan Summary Grid */}
+                      <View style={styles.historyStatsCard}>
+                        <View style={styles.historyStatRow}>
+                          <Text style={styles.historyStatLabel}>Loan Amount:</Text>
+                          <Text style={styles.historyStatVal}>{formatCurrency(historyCustomer.loanAmount)}</Text>
+                        </View>
+                        <View style={styles.historyStatRow}>
+                          <Text style={styles.historyStatLabel}>Loan Date:</Text>
+                          <Text style={styles.historyStatVal}>{historyCustomer.loanDate || historyCustomer.loandate || 'N/A'}</Text>
+                        </View>
+                        <View style={styles.historyStatRow}>
+                          <Text style={styles.historyStatLabel}>This Week Paid:</Text>
+                          <Text style={[styles.historyStatVal, { color: '#a855f7' }]}>{formatCurrency(hWeeklyPaid)}</Text>
+                        </View>
+                        <View style={styles.historyStatRow}>
+                          <Text style={styles.historyStatLabel}>Total Paid:</Text>
+                          <Text style={[styles.historyStatVal, { color: '#10b981' }]}>{formatCurrency(hTotalPaid)}</Text>
+                        </View>
+                        <View style={styles.historyStatRow}>
+                          <Text style={styles.historyStatLabel}>Remaining Balance:</Text>
+                          <Text style={[styles.historyStatVal, { color: '#f59e0b' }]}>{formatCurrency(historyCustomer.remainingAmount)}</Text>
+                        </View>
+                      </View>
+
+                      <Text style={[styles.sectionTitle, { fontSize: 14, marginTop: 8, marginBottom: 8 }]}>
+                        Payment History Records ({custLogs.length})
+                      </Text>
+
+                      {custLogs.length === 0 ? (
+                        <View style={styles.emptyState}>
+                          <Clock size={28} color="#64748b" />
+                          <Text style={styles.emptyStateText}>No collection entries recorded yet.</Text>
+                        </View>
+                      ) : (
+                        custLogs.map((log) => (
+                          <View key={log.id} style={styles.historyLogItem}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.historyLogDate}>{log.collectionDate} {log.createdTime || ''}</Text>
+                              <Text style={styles.historyLogBy}>Collected by: {log.collectedBy || 'Collector'}</Text>
+                            </View>
+                            <Text style={styles.historyLogAmt}>+{formatCurrency(log.collectedAmount)}</Text>
+                          </View>
+                        ))
+                      )}
+                    </ScrollView>
+                  );
+                })()}
+              </View>
+            </View>
+          </Modal>
         </View>
       )}
     </SafeAreaView>
@@ -2903,5 +3187,106 @@ const styles = StyleSheet.create({
   },
   dayReportTabTextActive: {
     color: '#ffffff'
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.8)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16
+  },
+  modalContent: {
+    backgroundColor: '#1e293b',
+    borderRadius: 16,
+    padding: 20,
+    width: '100%',
+    maxHeight: '85%',
+    borderWidth: 1,
+    borderColor: '#334155'
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#334155',
+    paddingBottom: 12
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#f8fafc'
+  },
+  modalSub: {
+    fontSize: 12,
+    color: '#94a3b8',
+    marginTop: 2
+  },
+  modalCloseBtn: {
+    padding: 6,
+    borderRadius: 8,
+    backgroundColor: '#334155'
+  },
+  historyStatsCard: {
+    backgroundColor: '#0f172a',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#334155'
+  },
+  historyStatRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 4
+  },
+  historyStatLabel: {
+    fontSize: 13,
+    color: '#94a3b8'
+  },
+  historyStatVal: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#f8fafc'
+  },
+  historyLogItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#0f172a',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#1e293b'
+  },
+  historyLogDate: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#f8fafc'
+  },
+  historyLogBy: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 2
+  },
+  historyLogAmt: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#10b981'
+  },
+  actionPdfBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 6
+  },
+  actionPdfBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: 'bold',
+    marginLeft: 4
   }
 });
