@@ -183,6 +183,22 @@ export default function App() {
     setHistoryModalVisible(true);
   };
 
+  const isSameCustomer = (c, customer, fallbackDay) => {
+    if (!c || !customer) return false;
+    const colDay = (c.dayName || '').trim().toLowerCase();
+    const targetDay = (customer.dayName || fallbackDay || '').trim().toLowerCase();
+    if (colDay !== targetDay) return false;
+
+    const sameId = Number(c.customerId) === Number(customer.id);
+    const sameName = Boolean(
+      c.customerName &&
+      customer.name &&
+      c.customerName.trim().toLowerCase() === customer.name.trim().toLowerCase()
+    );
+
+    return sameId && (sameName || !c.customerName);
+  };
+
   // Format currency in Indian Rupees
   const formatCurrency = (amt) => {
     const num = Number(amt) || 0;
@@ -880,7 +896,7 @@ export default function App() {
   const dayBadDebtCustomers = ((dayCustomers || {})[selectedDay] || []).filter(c => c && c.status === 'BadDebt');
 
   const dayTotalRemaining = ((dayCustomers || {})[selectedDay] || []).reduce((sum, c) => sum + Number((c && c.remainingAmount) || 0), 0);
-  const dayTodaysCollections = collections.filter(c => c && c.dayName === selectedDay && c.collectionDate === targetDayDate);
+  const dayTodaysCollections = collections.filter(c => c && (c.dayName || '').toLowerCase() === (selectedDay || '').toLowerCase() && c.collectionDate === targetDayDate);
   const dayTodaysCollectedTotal = dayTodaysCollections.reduce((sum, c) => sum + Number((c && c.collectedAmount) || 0), 0);
 
   const dayTodaysIssuedLoans = ((dayCustomers || {})[selectedDay] || []).filter(c => c && (c.loanDate || c.loandate) === targetDayDate);
@@ -1182,7 +1198,7 @@ export default function App() {
                     const dayCycleDate = getCycleDateForDay(day.key);
                     const dayCycleLoans = ((dayCustomers || {})[day.key] || []).filter(c => (c.loanDate || c.loandate) === dayCycleDate);
                     const dayCycleLoanTotal = dayCycleLoans.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
-                    const dayCycleCollections = (collections || []).filter(c => c && c.dayName === day.key && c.collectionDate === dayCycleDate);
+                    const dayCycleCollections = (collections || []).filter(c => c && (c.dayName || '').toLowerCase() === day.key.toLowerCase() && c.collectionDate === dayCycleDate);
                     const dayCycleCollectedTotal = dayCycleCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
 
                     return (
@@ -1624,8 +1640,7 @@ export default function App() {
                         targetList.map((cust) => {
                           const isPaidToday = dayPaidCustomerIds.has(cust.id);
                           const custWeeklyCollections = (collections || []).filter(c => 
-                            c && (c.customerId === cust.id || (c.customerName && cust.name && c.customerName.toLowerCase() === cust.name.toLowerCase())) &&
-                            c.collectionDate >= cycleStartDate
+                            isSameCustomer(c, cust, selectedDay) && c.collectionDate >= cycleStartDate
                           );
                           const weeklyCustPaid = custWeeklyCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
                           const totalCustPaid = Number(cust.paidAmount || (Number(cust.loanAmount || 0) - Number(cust.remainingAmount || 0)));
@@ -2520,7 +2535,7 @@ export default function App() {
 
                 {historyCustomer && (() => {
                   const custLogs = (collections || []).filter(c => 
-                    c && (c.customerId === historyCustomer.id || (c.customerName && historyCustomer.name && c.customerName.toLowerCase() === historyCustomer.name.toLowerCase()))
+                    isSameCustomer(c, historyCustomer, selectedDay)
                   );
                   const hWeeklyPaid = custLogs
                     .filter(c => c && c.collectionDate >= cycleStartDate)
