@@ -47,9 +47,11 @@ const initializeDatabase = async () => {
           remainingAmount NUMERIC(12, 2) NOT NULL,
           paidAmount NUMERIC(12, 2) DEFAULT 0.0,
           loanDate VARCHAR(20) NOT NULL,
-          status VARCHAR(20) DEFAULT 'Active'
+          status VARCHAR(20) DEFAULT 'Active',
+          magimai NUMERIC(12, 2) DEFAULT 0.0
         );
       `);
+      await client.query(`ALTER TABLE ${day}_customers ADD COLUMN IF NOT EXISTS magimai NUMERIC(12, 2) DEFAULT 0.0`);
     }
 
     // 3. Create Weekly Collections Table

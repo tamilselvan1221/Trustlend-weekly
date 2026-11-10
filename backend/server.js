@@ -140,6 +140,7 @@ app.get('/api/customers/all/overall', authenticateToken, requireOwner, async (re
         loanAmount: Number(row.loanamount),
         remainingAmount: Number(row.remainingamount),
         paidAmount: Number(row.paidamount),
+        magimai: Number(row.magimai || 0),
         loanDate: row.loandate || row.loanDate || ''
       }));
       allRecords = allRecords.concat(mapped);
@@ -166,6 +167,7 @@ app.get('/api/customers/:day', authenticateToken, requireCollectorOrOwner, async
       loanAmount: Number(row.loanamount),
       remainingAmount: Number(row.remainingamount),
       paidAmount: Number(row.paidamount),
+      magimai: Number(row.magimai || 0),
       loanDate: row.loandate || row.loanDate || ''
     }));
     res.json(rows);
@@ -181,7 +183,7 @@ app.post('/api/customers/:day', authenticateToken, requireCollectorOrOwner, asyn
     return res.status(400).json({ error: 'Invalid day specified.' });
   }
 
-  const { name, loanAmount, loanDate, forceReactivate } = req.body;
+  const { name, loanAmount, loanDate, magimai, forceReactivate } = req.body;
   if (!name || !loanAmount || !loanDate) {
     return res.status(400).json({ error: 'Name, loan amount, and loan date are required.' });
   }
@@ -191,6 +193,7 @@ app.post('/api/customers/:day', authenticateToken, requireCollectorOrOwner, asyn
     return res.status(400).json({ error: 'Loan amount must be positive.' });
   }
 
+  const magimaiAmt = Number(magimai) || 0;
   const todayIST = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const effectiveLoanDate = req.user.role === 'collector' ? todayIST : (loanDate || todayIST);
 
@@ -217,11 +220,11 @@ app.post('/api/customers/:day', authenticateToken, requireCollectorOrOwner, asyn
 
         const updateQuery = `
           UPDATE ${day}_customers
-          SET status = 'Active', loanAmount = $1, paidAmount = 0.0, remainingAmount = $1, loanDate = $2
-          WHERE id = $3
+          SET status = 'Active', loanAmount = $1, paidAmount = 0.0, remainingAmount = $1, loanDate = $2, magimai = $3
+          WHERE id = $4
           RETURNING *
         `;
-        const reactivatedRes = await db.query(updateQuery, [amt, effectiveLoanDate, existingCust.id]);
+        const reactivatedRes = await db.query(updateQuery, [amt, effectiveLoanDate, magimaiAmt, existingCust.id]);
         const row = reactivatedRes.rows[0];
         const customer = {
           ...row,
@@ -229,6 +232,7 @@ app.post('/api/customers/:day', authenticateToken, requireCollectorOrOwner, asyn
           loanAmount: Number(row.loanamount),
           remainingAmount: Number(row.remainingamount),
           paidAmount: Number(row.paidamount),
+          magimai: Number(row.magimai || 0),
           loanDate: row.loandate || row.loanDate || ''
         };
 
@@ -238,11 +242,11 @@ app.post('/api/customers/:day', authenticateToken, requireCollectorOrOwner, asyn
     }
 
     const query = `
-      INSERT INTO ${day}_customers (name, loanAmount, remainingAmount, paidAmount, loanDate, status)
-      VALUES ($1, $2, $3, 0.0, $4, 'Active')
+      INSERT INTO ${day}_customers (name, loanAmount, remainingAmount, paidAmount, loanDate, status, magimai)
+      VALUES ($1, $2, $3, 0.0, $4, 'Active', $5)
       RETURNING *
     `;
-    const result = await db.query(query, [name.trim(), amt, amt, effectiveLoanDate]);
+    const result = await db.query(query, [name.trim(), amt, amt, effectiveLoanDate, magimaiAmt]);
     const row = result.rows[0];
     const customer = {
       ...row,
@@ -250,6 +254,7 @@ app.post('/api/customers/:day', authenticateToken, requireCollectorOrOwner, asyn
       loanAmount: Number(row.loanamount),
       remainingAmount: Number(row.remainingamount),
       paidAmount: Number(row.paidamount),
+      magimai: Number(row.magimai || 0),
       loanDate: row.loandate || row.loanDate || ''
     };
 
@@ -266,7 +271,7 @@ app.put('/api/customers/:day/:id', authenticateToken, requireOwner, async (req, 
   const id = Number(req.params.id);
   if (!VALID_DAYS.includes(day)) return res.status(400).json({ error: 'Invalid day.' });
 
-  const { name, loanAmount, loanDate, status } = req.body;
+  const { name, loanAmount, loanDate, status, magimai } = req.body;
   try {
     const currentRes = await db.query(`SELECT * FROM ${day}_customers WHERE id = $1`, [id]);
     const currentCust = currentRes.rows[0];
@@ -275,6 +280,7 @@ app.put('/api/customers/:day/:id', authenticateToken, requireOwner, async (req, 
     const newLoanAmount = loanAmount !== undefined ? Number(loanAmount) : Number(currentCust.loanamount);
     const paid = Number(currentCust.paidamount);
     const newRemaining = Math.max(0, newLoanAmount - paid);
+    const newMagimai = magimai !== undefined ? Number(magimai) : Number(currentCust.magimai || 0);
 
     let finalStatus = status || currentCust.status;
     if (newRemaining === 0 && paid > 0) finalStatus = 'Closed';
@@ -282,8 +288,8 @@ app.put('/api/customers/:day/:id', authenticateToken, requireOwner, async (req, 
 
     const updateQuery = `
       UPDATE ${day}_customers
-      SET name = $1, loanAmount = $2, remainingAmount = $3, loanDate = $4, status = $5
-      WHERE id = $6
+      SET name = $1, loanAmount = $2, remainingAmount = $3, loanDate = $4, status = $5, magimai = $6
+      WHERE id = $7
       RETURNING *
     `;
 
@@ -293,6 +299,7 @@ app.put('/api/customers/:day/:id', authenticateToken, requireOwner, async (req, 
       newRemaining,
       loanDate || currentCust.loandate,
       finalStatus,
+      newMagimai,
       id
     ]);
 
@@ -303,6 +310,7 @@ app.put('/api/customers/:day/:id', authenticateToken, requireOwner, async (req, 
       loanAmount: Number(row.loanamount),
       remainingAmount: Number(row.remainingamount),
       paidAmount: Number(row.paidamount),
+      magimai: Number(row.magimai || 0),
       loanDate: row.loandate || row.loanDate || ''
     };
 

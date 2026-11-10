@@ -144,6 +144,7 @@ export default function App() {
 
   // Day Customer View Filter Tabs State
   const [dayCustViewFilter, setDayCustViewFilter] = useState('active'); // active, unpaid_today, baddebt, closed
+  const [dayCustSearch, setDayCustSearch] = useState('');
 
   // Owner Management Form State
   const [ownerForm, setOwnerForm] = useState({
@@ -164,6 +165,7 @@ export default function App() {
   const [custForm, setCustForm] = useState({
     name: '',
     loanAmount: '',
+    magimai: '',
     loanDate: getISTDateString()
   });
 
@@ -364,7 +366,7 @@ export default function App() {
 
   // Save Customer (Add / Reactivate for Day)
   const handleSaveCustomer = async (forceReactivate = false) => {
-    const { name, loanAmount, loanDate } = custForm;
+    const { name, loanAmount, loanDate, magimai } = custForm;
     if (!name.trim() || !loanAmount) {
       triggerToast('Customer Name and Amount Given are required.', 'error');
       return;
@@ -382,6 +384,7 @@ export default function App() {
         name: name.trim(),
         loanAmount: amt,
         loanDate,
+        magimai: magimai ? Number(magimai) : 0,
         forceReactivate
       };
 
@@ -412,6 +415,7 @@ export default function App() {
         setCustForm({
           name: '',
           loanAmount: '',
+          magimai: '',
           loanDate: getISTDateString()
         });
         setCurrentScreen('dashboard');
@@ -670,19 +674,38 @@ export default function App() {
     setCurrentScreen('edit_collector');
   };
 
+  const handleMakeEntryForCustomer = (cust) => {
+    if (!cust) return;
+    setHistoryModalVisible(false);
+    const dayKey = (cust.dayName || selectedDay || 'thursday').toLowerCase();
+    setSelectedDay(dayKey);
+    setColSelectedCustomer(cust);
+    setColSearchQuery(cust.name);
+    setColPaidAmount('');
+    setColSuggestions([]);
+    setShowColSuggestions(false);
+    setColDate(getISTDateString());
+    setActiveTab('day_detail');
+    setCurrentScreen('add_collection');
+    setTimeout(() => {
+      colAmountInputRef.current?.focus();
+    }, 150);
+  };
+
   const openEditCustomer = (dayName, cust) => {
     setSelectedDay(dayName);
     setSelectedCustomerId(cust.id);
     setCustForm({
       name: cust.name,
       loanAmount: String(cust.loanAmount),
+      magimai: cust.magimai ? String(cust.magimai) : '',
       loanDate: cust.loanDate || cust.loandate || ''
     });
     setCurrentScreen('edit_customer');
   };
 
   const handleSaveCustomerEdit = async () => {
-    const { name, loanAmount, loanDate } = custForm;
+    const { name, loanAmount, loanDate, magimai } = custForm;
     if (!name.trim()) {
       triggerToast('Name is required.', 'error');
       return;
@@ -701,7 +724,8 @@ export default function App() {
         body: JSON.stringify({
           name: name.trim(),
           loanAmount: amt,
-          loanDate
+          loanDate,
+          magimai: magimai !== '' && magimai !== undefined ? Number(magimai) : 0
         })
       });
       const data = await res.json();
@@ -902,9 +926,9 @@ export default function App() {
   const dayTodaysIssuedLoans = ((dayCustomers || {})[selectedDay] || []).filter(c => c && (c.loanDate || c.loandate) === targetDayDate);
   const dayTodaysIssuedLoanTotal = dayTodaysIssuedLoans.reduce((sum, c) => sum + Number((c && c.loanAmount) || 0), 0);
 
-  const dayPaidCustomerIds = new Set(dayTodaysCollections.map(c => c.customerId));
+  const dayPaidCustomerIds = new Set(dayTodaysCollections.map(c => Number(c.customerId)));
   const dayUnpaidTodayCustomers = activeDayCustomers.filter(c => {
-    if (dayPaidCustomerIds.has(c.id)) return false;
+    if (dayPaidCustomerIds.has(Number(c.id))) return false;
     const lDate = c.loanDate || c.loandate || '';
     if (lDate >= targetDayDate) return false;
     return true;
@@ -914,7 +938,7 @@ export default function App() {
     const lDate = c.loanDate || c.loandate || '';
     return lDate >= cycleStartDate;
   });
-  const dayPaidCustomers = activeDayCustomers.filter(c => dayPaidCustomerIds.has(c.id));
+  const dayPaidCustomers = activeDayCustomers.filter(c => dayPaidCustomerIds.has(Number(c.id)));
 
   // Overall Owner calculations across all 6 days (calculated from overallCustomers state for robustness)
   const overallTotalOutstandingPending = overallCustomers.reduce((sum, c) => sum + Number(c.remainingAmount || 0), 0);
@@ -937,6 +961,15 @@ export default function App() {
       return colDateVal >= cycleStartDate && colDateVal <= todayStr;
     })
     .reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
+
+  const weeklyCycleMagimaiTotal = overallCustomers
+    .filter(c => {
+      const lDate = c.loanDate || c.loandate || '';
+      return lDate >= cycleStartDate && lDate <= todayStr;
+    })
+    .reduce((sum, c) => sum + Number(c.magimai || 0), 0);
+
+  const overallMagimaiTotal = overallCustomers.reduce((sum, c) => sum + Number(c.magimai || 0), 0);
 
   // Last Week Thursday-Tuesday boundary logic
   const cycleDateParts = cycleStartDate.split('-');
@@ -1198,6 +1231,7 @@ export default function App() {
                     const dayCycleDate = getCycleDateForDay(day.key);
                     const dayCycleLoans = ((dayCustomers || {})[day.key] || []).filter(c => (c.loanDate || c.loandate) === dayCycleDate);
                     const dayCycleLoanTotal = dayCycleLoans.reduce((sum, c) => sum + Number(c.loanAmount || 0), 0);
+                    const dayCycleMagimaiTotal = dayCycleLoans.reduce((sum, c) => sum + Number(c.magimai || 0), 0);
                     const dayCycleCollections = (collections || []).filter(c => c && (c.dayName || '').toLowerCase() === day.key.toLowerCase() && c.collectionDate === dayCycleDate);
                     const dayCycleCollectedTotal = dayCycleCollections.reduce((sum, c) => sum + Number(c.collectedAmount || 0), 0);
 
@@ -1226,6 +1260,9 @@ export default function App() {
                         <Text style={[styles.dayCardSub, { marginTop: 2, color: '#10b981', fontWeight: '500' }]}>
                           Collected: {formatCurrency(dayCycleCollectedTotal)}
                         </Text>
+                        <Text style={[styles.dayCardSub, { marginTop: 2, color: '#ec4899', fontWeight: '500' }]}>
+                          Magimai: {formatCurrency(dayCycleMagimaiTotal)}
+                        </Text>
                       </TouchableOpacity>
                     );
                   })}
@@ -1244,6 +1281,17 @@ export default function App() {
                       <View style={{ flex: 1 }}>
                         <Text style={styles.overallCardTitle}>Overall Master Ledger</Text>
                         <Text style={styles.overallCardSub}>View combined metrics & customer records across all 6 days</Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 8 }}>
+                          <Text style={[styles.dayCardSub, { color: '#c084fc', fontWeight: '600' }]}>
+                            Given: {formatCurrency(weeklyCycleIssuedLoanTotal)}
+                          </Text>
+                          <Text style={[styles.dayCardSub, { color: '#34d399', fontWeight: '600' }]}>
+                            Collected: {formatCurrency(weeklyCycleCollectedTotal)}
+                          </Text>
+                          <Text style={[styles.dayCardSub, { color: '#ec4899', fontWeight: '600' }]}>
+                            Total Magimai: {formatCurrency(weeklyCycleMagimaiTotal)}
+                          </Text>
+                        </View>
                       </View>
                       <ChevronRight size={24} color="#f59e0b" />
                     </View>
@@ -1341,6 +1389,18 @@ export default function App() {
                     </View>
 
                     <View style={styles.formGroup}>
+                      <Text style={styles.label}>Magimai Amount</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="e.g. 500"
+                        placeholderTextColor="#64748b"
+                        keyboardType="numeric"
+                        value={custForm.magimai}
+                        onChangeText={(text) => setCustForm({ ...custForm, magimai: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
                       <Text style={styles.label}>Loan Date (YYYY-MM-DD) *</Text>
                       <TextInput
                         style={[styles.input, session.role === 'collector' && styles.readOnlyInput]}
@@ -1396,6 +1456,18 @@ export default function App() {
                     </View>
 
                     <View style={styles.formGroup}>
+                      <Text style={styles.label}>Magimai Amount</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="0"
+                        placeholderTextColor="#64748b"
+                        keyboardType="numeric"
+                        value={custForm.magimai}
+                        onChangeText={(text) => setCustForm({ ...custForm, magimai: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
                       <Text style={styles.label}>Loan Date (YYYY-MM-DD) *</Text>
                       <TextInput
                         style={[styles.input, session.role === 'collector' && styles.readOnlyInput]}
@@ -1436,6 +1508,20 @@ export default function App() {
                           placeholderTextColor="#64748b"
                           value={colSearchQuery}
                           onChangeText={handleCollectionSearchChange}
+                          returnKeyType="next"
+                          onSubmitEditing={() => {
+                            if (!colSelectedCustomer && colSuggestions.length > 0) {
+                              const exact = colSuggestions.find(
+                                c => c.name.toLowerCase() === colSearchQuery.trim().toLowerCase()
+                              );
+                              const selected = exact || colSuggestions[0];
+                              setColSelectedCustomer(selected);
+                              setColSearchQuery(selected.name);
+                              setColSuggestions([]);
+                              setShowColSuggestions(false);
+                            }
+                            setTimeout(() => colAmountInputRef.current?.focus(), 100);
+                          }}
                         />
                       </View>
 
@@ -1507,11 +1593,14 @@ export default function App() {
                     </View>
 
                     <TouchableOpacity
-                      style={[styles.saveBtn, !colSelectedCustomer && styles.disabledBtn]}
+                      style={[styles.saveBtn, (!colSelectedCustomer || isLoading) && styles.disabledBtn]}
                       onPress={handleSaveCollection}
-                      disabled={!colSelectedCustomer}
+                      disabled={!colSelectedCustomer || isLoading}
                     >
-                      <Text style={styles.saveBtnText}>Save Payment</Text>
+                      {isLoading
+                        ? <ActivityIndicator size="small" color="#fff" />
+                        : <Text style={styles.saveBtnText}>Save Payment</Text>
+                      }
                     </TouchableOpacity>
                   </View>
                 )}
@@ -1625,19 +1714,52 @@ export default function App() {
                     emptyMsg = `No closed customer records for ${activeDayName}.`;
                   }
 
+                  const filteredTargetList = targetList.filter((c) => {
+                    if (!dayCustSearch.trim()) return true;
+                    return (c.name || '').toLowerCase().includes(dayCustSearch.trim().toLowerCase());
+                  });
+
                   return (
                     <View style={[styles.sectionCard, { marginTop: 8 }]}>
                       <Text style={styles.cardHeader}>
-                        {activeDayName.toUpperCase()} - {dayCustViewFilter.replace('_', ' ').toUpperCase()} ({targetList.length})
+                        {activeDayName.toUpperCase()} - {dayCustViewFilter.replace('_', ' ').toUpperCase()} ({filteredTargetList.length}{dayCustSearch.trim() ? ` / ${targetList.length}` : ''})
                       </Text>
 
-                      {targetList.length === 0 ? (
+                      {/* Search Bar scoped strictly to current tab */}
+                      <View style={[styles.searchRow, { marginBottom: 12, backgroundColor: '#1e1145', borderColor: '#4c1d95', borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center' }]}>
+                        <Search size={18} color="#94a3b8" />
+                        <TextInput
+                          style={[styles.input, { flex: 1, borderWidth: 0, color: '#fff', paddingLeft: 10, height: 42 }]}
+                          placeholder={`Search ${dayCustViewFilter.replace('_', ' ')} customers...`}
+                          placeholderTextColor="#64748b"
+                          value={dayCustSearch}
+                          onChangeText={setDayCustSearch}
+                        />
+                        {dayCustSearch.length > 0 && (
+                          <TouchableOpacity onPress={() => setDayCustSearch('')} style={{ padding: 6 }}>
+                            <X size={16} color="#94a3b8" />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+
+                      {filteredTargetList.length === 0 ? (
                         <View style={styles.emptyState}>
-                          <Users size={32} color="#64748b" />
-                          <Text style={styles.emptyStateText}>{emptyMsg}</Text>
+                          {targetList.length === 0 ? (
+                            <>
+                              <Users size={32} color="#64748b" />
+                              <Text style={styles.emptyStateText}>{emptyMsg}</Text>
+                            </>
+                          ) : (
+                            <>
+                              <Search size={32} color="#64748b" />
+                              <Text style={styles.emptyStateText}>
+                                No {dayCustViewFilter.replace('_', ' ')} customers found matching "{dayCustSearch}".
+                              </Text>
+                            </>
+                          )}
                         </View>
                       ) : (
-                        targetList.map((cust) => {
+                        filteredTargetList.map((cust) => {
                           const isPaidToday = dayPaidCustomerIds.has(cust.id);
                           const custWeeklyCollections = (collections || []).filter(c => 
                             isSameCustomer(c, cust, selectedDay) && c.collectionDate >= cycleStartDate
@@ -1656,6 +1778,7 @@ export default function App() {
                                 <Text style={[styles.listItemTitle, { color: getDayColor(selectedDay) }]}>{cust.name}</Text>
                                 <Text style={styles.listItemSub}>
                                   Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Total Loan: {formatCurrency(cust.loanAmount)}
+                                  {cust.magimai ? ` • Magimai: ${formatCurrency(cust.magimai)}` : ''}
                                 </Text>
                                 <Text style={[styles.listItemSub, { color: '#a855f7', fontWeight: 'bold', marginTop: 1 }]}>
                                   Week Paid: {formatCurrency(weeklyCustPaid)} • Total Paid: {formatCurrency(totalCustPaid)}
@@ -1666,6 +1789,12 @@ export default function App() {
                               </View>
 
                               <View style={styles.rowActions}>
+                                <TouchableOpacity
+                                  style={styles.listMakeEntryBtn}
+                                  onPress={() => handleMakeEntryForCustomer(cust)}
+                                >
+                                  <Coins size={14} color="#fff" />
+                                </TouchableOpacity>
                                 {session.role === 'owner' && (
                                   <TouchableOpacity
                                     style={styles.listEditBtn}
@@ -1732,6 +1861,14 @@ export default function App() {
                         <Text style={styles.statTitle}>Weekly Collected (Thu-Tue)</Text>
                         <Text style={[styles.statValue, { color: '#34d399' }]}>{formatCurrency(weeklyCycleCollectedTotal)}</Text>
                       </View>
+                      <View style={styles.statCard}>
+                        <Text style={styles.statTitle}>Weekly Magimai (Thu-Tue)</Text>
+                        <Text style={[styles.statValue, { color: '#ec4899' }]}>{formatCurrency(weeklyCycleMagimaiTotal)}</Text>
+                      </View>
+                      <View style={styles.statCard}>
+                        <Text style={styles.statTitle}>Overall Magimai</Text>
+                        <Text style={[styles.statValue, { color: '#f43f5e' }]}>{formatCurrency(overallMagimaiTotal)}</Text>
+                      </View>
                     </View>
 
                     {/* Master Customer List across all 6 days */}
@@ -1747,7 +1884,12 @@ export default function App() {
                         overallCustomers.map((cust) => {
                           const dayColor = getDayColor(cust.dayName);
                           return (
-                            <View key={`${cust.dayName}-${cust.id}`} style={styles.listItem}>
+                            <TouchableOpacity
+                              key={`${cust.dayName}-${cust.id}`}
+                              style={styles.listItem}
+                              onPress={() => openCustomerHistory(cust)}
+                              activeOpacity={0.7}
+                            >
                               <View style={{ flex: 1 }}>
                                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                                   <Text style={[styles.listItemTitle, { color: dayColor }]}>{cust.name}</Text>
@@ -1757,6 +1899,7 @@ export default function App() {
                                 </View>
                                 <Text style={styles.listItemSub}>
                                   Loan Date: {cust.loanDate || cust.loandate || 'N/A'} • Loan Issued: {formatCurrency(cust.loanAmount)}
+                                  {cust.magimai ? ` • Magimai: ${formatCurrency(cust.magimai)}` : ''}
                                 </Text>
                                 <Text style={[styles.listItemSub, { color: '#f59e0b' }]}>
                                   Remaining: {formatCurrency(cust.remainingAmount)} • Status: {cust.status}
@@ -1764,6 +1907,12 @@ export default function App() {
                               </View>
 
                               <View style={styles.rowActions}>
+                                <TouchableOpacity
+                                  style={styles.listMakeEntryBtn}
+                                  onPress={() => handleMakeEntryForCustomer(cust)}
+                                >
+                                  <Coins size={14} color="#fff" />
+                                </TouchableOpacity>
                                 <TouchableOpacity
                                   style={styles.listEditBtn}
                                   onPress={() => openEditCustomer(cust.dayName, cust)}
@@ -1777,7 +1926,7 @@ export default function App() {
                                   <Trash2 size={14} color="#fff" />
                                 </TouchableOpacity>
                               </View>
-                            </View>
+                            </TouchableOpacity>
                           );
                         })
                       )}
@@ -1810,6 +1959,18 @@ export default function App() {
                         keyboardType="numeric"
                         value={custForm.loanAmount}
                         onChangeText={(text) => setCustForm({ ...custForm, loanAmount: text })}
+                      />
+                    </View>
+
+                    <View style={styles.formGroup}>
+                      <Text style={styles.label}>Magimai Amount</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="0"
+                        placeholderTextColor="#64748b"
+                        keyboardType="numeric"
+                        value={custForm.magimai}
+                        onChangeText={(text) => setCustForm({ ...custForm, magimai: text })}
                       />
                     </View>
 
@@ -2568,6 +2729,41 @@ export default function App() {
                         </View>
                       </View>
 
+                      {/* Customer Actions: Make Entry, Edit, Delete */}
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, marginBottom: 8 }}>
+                        <TouchableOpacity
+                          style={[styles.saveBtn, { flex: 1, backgroundColor: '#10b981', marginTop: 0, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
+                          onPress={() => handleMakeEntryForCustomer(historyCustomer)}
+                        >
+                          <Coins size={16} color="#fff" style={{ marginRight: 6 }} />
+                          <Text style={[styles.actionBtnText, { fontWeight: 'bold' }]}>Make Entry</Text>
+                        </TouchableOpacity>
+
+                        {session.role === 'owner' && (
+                          <>
+                            <TouchableOpacity
+                              style={[styles.saveBtn, { backgroundColor: '#3b82f6', marginTop: 0, paddingVertical: 12, paddingHorizontal: 16 }]}
+                              onPress={() => {
+                                setHistoryModalVisible(false);
+                                openEditCustomer(historyCustomer.dayName || selectedDay, historyCustomer);
+                              }}
+                            >
+                              <Edit3 size={16} color="#fff" />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={[styles.saveBtn, { backgroundColor: '#ef4444', marginTop: 0, paddingVertical: 12, paddingHorizontal: 16 }]}
+                              onPress={() => {
+                                setHistoryModalVisible(false);
+                                handleDeleteCustomer(historyCustomer.dayName || selectedDay, historyCustomer.id);
+                              }}
+                            >
+                              <Trash2 size={16} color="#fff" />
+                            </TouchableOpacity>
+                          </>
+                        )}
+                      </View>
+
                       <Text style={[styles.sectionTitle, { fontSize: 14, marginTop: 8, marginBottom: 8 }]}>
                         Payment History Records ({custLogs.length})
                       </Text>
@@ -3167,6 +3363,12 @@ const styles = StyleSheet.create({
   rowActions: {
     flexDirection: 'row',
     alignItems: 'center'
+  },
+  listMakeEntryBtn: {
+    backgroundColor: '#10b981',
+    borderRadius: 6,
+    padding: 8,
+    marginRight: 8
   },
   listEditBtn: {
     backgroundColor: '#3b82f6',
